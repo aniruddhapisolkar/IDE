@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Optimize</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 36pt Custom Draggable Titlebar -->
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-left">
+        <button class="icon-btn" id="btn-history" title="Conversation History (⌘⇧H)" aria-label="History" data-icon="clock"></button>
+        <button class="icon-btn" id="btn-palette" title="Command Palette (⌘K)" aria-label="Search and Commands" data-icon="search"></button>
+        <button class="icon-btn" id="btn-new-chat" title="New Chat (⌘N)" aria-label="New Chat" data-icon="newChat"></button>
+      </div>
+
+      <div class="titlebar-center">
+        <button class="folder-switcher-btn" id="btn-folder-switcher" title="Switch Folder (⌘O)">
+          <span class="folder-switcher-label" id="titlebar-folder-name">Optimize</span>
+          <span class="folder-switcher-chevron" data-icon="chevronDown"></span>
+        </button>
+      </div>
+
+      <div class="titlebar-right">
+        <button class="icon-btn active" id="btn-toggle-files" title="Toggle Files (⌘⇧O)" aria-label="Toggle Files" data-icon="files"></button>
+        <button class="icon-btn" id="btn-toggle-output" title="Toggle Runner Output (⌘J)" aria-label="Toggle Output" data-icon="terminal"></button>
+        <button class="icon-btn" id="btn-settings" title="Settings (⌘,)" aria-label="Settings" data-icon="settings"></button>
+      </div>
+    </header>
+
+    <!-- Middle Workspace -->
+    <div class="workspace">
+      <!-- Collapsible Left Sidebar -->
+      <aside class="sidebar" id="sidebar">
+        <div class="subbar">
+          <div class="subbar-tabs">
+            <button class="subbar-tab active" id="tab-files">Files</button>
+            <button class="subbar-tab" id="tab-search">Search</button>
+          </div>
+          <div class="subbar-actions">
+            <button class="icon-btn" id="btn-new-file" title="New File" aria-label="New File" data-icon="newChat"></button>
+            <button class="icon-btn" id="btn-new-folder" title="New Folder" aria-label="New Folder" data-icon="folderPlus"></button>
+            <button class="icon-btn" id="btn-refresh-tree" title="Refresh Files" aria-label="Refresh Files" data-icon="reload"></button>
+            <button class="icon-btn" id="btn-close-sidebar" title="Hide Files (⌘⇧O)" aria-label="Close Sidebar" data-icon="close"></button>
+          </div>
+        </div>
+
+        <div class="sidebar-filter-wrap">
+          <div class="sidebar-filter-box">
+            <span class="sidebar-filter-icon" data-icon="search"></span>
+            <input class="sidebar-filter-input" id="sidebar-filter-input" type="text" placeholder="Filter files…" autocomplete="off" spellcheck="false">
+            <button class="sidebar-filter-clear hidden" id="sidebar-filter-clear" title="Clear" data-icon="close"></button>
+          </div>
+        </div>
+
+        <div class="file-tree" id="file-tree"></div>
+        <div class="sidebar-resizer" id="sidebar-resizer"></div>
+      </aside>
+
+      <!-- Main Column: Split Canvas (Chat + Optional File Editor) + Bottom Output Drawer -->
+      <main class="main-column">
+        <div class="panes-row">
+          <!-- Centered AI Chat Pane -->
+          <section class="chat-pane" id="chat-pane">
+            <div class="pane-subbar">
+              <div class="pane-subbar-title" id="chat-pane-title"></div>
+              <div class="pane-subbar-actions">
+                <button class="icon-btn hidden" id="btn-toggle-editor-split" title="Toggle Split Editor" aria-label="Toggle Split Editor" data-icon="splitRight"></button>
+              </div>
+            </div>
+
+            <div class="chat-scroll" id="chat-scroll">
+              <!-- Idle / Empty State -->
+              <div class="chat-idle" id="chat-idle">
+                <div class="chat-idle-col">
+                  <div class="chat-idle-header">
+                    <span class="chat-idle-folder" id="idle-folder-label">Open a folder or ask anything</span>
+                    <span class="shortcut-hint" id="idle-shortcut-hint">⌘O</span>
+                  </div>
+
+                  <div class="chat-idle-prompt-wrap">
+                    <div class="chat-idle-input-row">
+                      <textarea class="chat-idle-input" id="idle-input" rows="1" placeholder="Ask a question or press ⌘K…" autocomplete="off"></textarea>
+                    </div>
+                    <div class="chat-idle-diagnostic hidden" id="idle-diagnostic"></div>
+                    <div class="hidden" id="idle-diagnostic-actions">
+                      <button class="chat-idle-action" id="btn-idle-retry">Try again</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Active Messages Stream -->
+              <div class="chat-messages hidden" id="chat-messages"></div>
+            </div>
+
+            <!-- Anchored Composer (visible when conversation is active) -->
+            <div class="composer-dock hidden" id="composer-dock">
+              <div class="composer-box">
+                <textarea class="composer-textarea" id="composer-input" rows="1" placeholder="Ask a follow-up… (Enter to send, Shift+Enter for newline)" autocomplete="off"></textarea>
+                <div class="composer-toolbar">
+                  <div class="composer-context">
+                    <button class="context-pill hidden" id="btn-attach-active-file" title="Include active file in prompt">
+                      <span id="attach-file-label"></span>
+                    </button>
+                  </div>
+                  <div class="composer-actions">
+                    <button class="stop-btn hidden" id="btn-stop-chat" title="Stop generating">
+                      <span data-icon="stop"></span>
+                      <span>Stop</span>
+                    </button>
+                    <button class="send-btn" id="btn-send-chat" title="Send (Enter)" aria-label="Send" data-icon="send" disabled></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Optional Split File Viewer / Editor -->
+          <section class="editor-pane hidden" id="editor-pane">
+            <div class="editor-header">
+              <div class="editor-path">
+                <span class="dirty-dot hidden" id="editor-dirty-dot" title="Unsaved changes"></span>
+                <span class="editor-path-text" id="editor-file-path"></span>
+              </div>
+              <div class="editor-actions">
+                <button class="editor-btn-text hidden" id="btn-md-preview" title="Toggle Markdown Preview">Preview</button>
+                <button class="editor-btn-text" id="btn-editor-ask" title="Mention file in chat">@ Chat</button>
+                <button class="icon-btn" id="btn-editor-save" title="Save File (⌘S)" aria-label="Save" data-icon="save"></button>
+                <button class="icon-btn" id="btn-editor-copy-path" title="Copy Path" aria-label="Copy Path" data-icon="copy"></button>
+                <button class="icon-btn" id="btn-editor-close" title="Close Editor" aria-label="Close Editor" data-icon="close"></button>
+              </div>
+            </div>
+            <div class="editor-body" id="editor-body">
+              <div class="editor-gutter" id="editor-gutter">1</div>
+              <textarea class="editor-textarea" id="editor-textarea" spellcheck="false" autocomplete="off"></textarea>
+              <div class="editor-preview md-body hidden" id="editor-preview"></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Collapsible Bottom Runner Output Drawer -->
+        <section class="output-drawer collapsed" id="output-drawer">
+          <div class="output-resizer" id="output-resizer"></div>
+          <div class="output-header">
+            <div class="output-left">
+              <span class="output-title">Output</span>
+              <div class="output-cmd-wrap">
+                <span class="output-cmd-prefix">$</span>
+                <input class="output-cmd-input" id="output-cmd-input" type="text" placeholder="Enter command (e.g. swift build, ls -la)…" autocomplete="off" spellcheck="false">
+              </div>
+              <span class="output-status hidden" id="output-status"></span>
+            </div>
+            <div class="output-actions">
+              <button class="editor-btn-text" id="btn-drawer-run">Run</button>
+              <button class="editor-btn-text hidden" id="btn-drawer-stop">Stop</button>
+              <button class="editor-btn-text" id="btn-drawer-to-chat" title="Send output to chat">Add to Chat</button>
+              <button class="editor-btn-text" id="btn-drawer-clear">Clear</button>
+              <button class="icon-btn" id="btn-drawer-close" title="Close Output (⌘J)" aria-label="Close Output" data-icon="close"></button>
+            </div>
+          </div>
+          <pre class="output-log" id="output-log"><span class="output-empty">Run a command in the workspace to see stdout and stderr here.</span></pre>
+        </section>
+      </main>
+    </div>
+
+    <!-- 30pt Footer Bar -->
+    <footer class="footer">
+      <div class="footer-left">
+        <button class="footer-trigger" id="btn-footer-run" title="Run Command (⌘J to toggle drawer)">
+          <span id="footer-run-icon" data-icon="play"></span>
+          <span id="footer-run-label">Run</span>
+        </button>
+        <span class="footer-status-msg" id="footer-status-msg"></span>
+      </div>
+      <div class="footer-right">
+        <button class="footer-trigger" id="btn-footer-model" title="Model &amp; Connection Settings (⌘,)">
+          <span id="footer-model-label">Configure model</span>
+          <span data-icon="chevronUp"></span>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- History Popover -->
+  <div class="popover hidden" id="popover-history" style="top: 40px; left: 12px; width: 320px;">
+    <div class="popover-header">
+      <span>Conversation History</span>
+      <button class="icon-btn" id="btn-close-history" data-icon="close"></button>
+    </div>
+    <div class="popover-list" id="history-list"></div>
+  </div>
+
+  <!-- Folder Switcher Popover -->
+  <div class="popover hidden" id="popover-folders" style="top: 40px; left: 50%; transform: translateX(-50%); width: 340px;">
+    <div class="popover-header">
+      <span>Workspace Folder</span>
+      <button class="editor-btn-text" id="btn-popover-open-folder">Open Folder… ⌘O</button>
+    </div>
+    <div class="popover-list" id="folder-list"></div>
+  </div>
+
+  <!-- Command Palette Overlay (⌘K / ⌘P) -->
+  <div class="modal-backdrop hidden" id="backdrop-palette">
+    <div class="palette-card" role="dialog" aria-label="Command Palette">
+      <div class="palette-input-row">
+        <span class="palette-input-icon" data-icon="search"></span>
+        <input class="palette-input" id="palette-input" type="text" placeholder="Search files, chats, or commands…" autocomplete="off" spellcheck="false">
+        <span class="shortcut-hint">Esc</span>
+      </div>
+      <div class="palette-results" id="palette-results"></div>
+    </div>
+  </div>
+
+  <!-- Settings Modal (⌘,) -->
+  <div class="modal-backdrop hidden" id="backdrop-settings">
+    <div class="modal-card" role="dialog" aria-label="Settings">
+      <div class="modal-header">
+        <span class="modal-title">Settings</span>
+        <button class="icon-btn" id="btn-close-settings" data-icon="close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label class="field-label" for="setting-base-url">
+            <span>API Base URL</span>
+            <span class="shortcut-hint">OpenAI-compatible /v1</span>
+          </label>
+          <input class="field-input field-input-mono" id="setting-base-url" type="text" placeholder="http://localhost:11434/v1" autocomplete="off" spellcheck="false">
+          <div class="preset-row">
+            <button class="preset-pill" type="button" data-preset-url="http://localhost:11434/v1">Ollama :11434</button>
+            <button class="preset-pill" type="button" data-preset-url="http://localhost:1234/v1">LM Studio :1234</button>
+            <button class="preset-pill" type="button" data-preset-url="http://127.0.0.1:8000/v1">oMLX :8000</button>
+            <button class="preset-pill" type="button" data-preset-url="https://api.openai.com/v1">OpenAI</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="setting-model">Model</label>
+          <input class="field-input field-input-mono" id="setting-model" type="text" placeholder="qwen2.5-coder:7b" autocomplete="off" spellcheck="false">
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="setting-api-key">
+            <span>API Key</span>
+            <button class="editor-btn-text" type="button" id="btn-toggle-key-vis">Show</button>
+          </label>
+          <input class="field-input field-input-mono" id="setting-api-key" type="password" placeholder="sk-… (optional for local models)" autocomplete="off" spellcheck="false">
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="setting-run-cmd">Default Run Command</label>
+          <input class="field-input field-input-mono" id="setting-run-cmd" type="text" placeholder="e.g. swift build && ./Optimize.app/Contents/MacOS/Optimize" autocomplete="off" spellcheck="false">
+        </div>
+
+        <div class="field">
+          <span class="field-label">Theme</span>
+          <div class="segmented">
+            <button class="segmented-btn active" type="button" id="theme-btn-dark" data-theme-choice="dark">
+              <span data-icon="moon"></span>
+              <span>Dark</span>
+            </button>
+            <button class="segmented-btn" type="button" id="theme-btn-light" data-theme-choice="light">
+              <span data-icon="sun"></span>
+              <span>Light</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="setting-font-size">
+            <span>Text Size</span>
+            <span id="setting-font-size-val">13px</span>
+          </label>
+          <div class="range-row">
+            <input id="setting-font-size" type="range" min="11" max="20" step="1" value="13">
+            <button class="btn-subtle" type="button" id="btn-reset-font-size">Reset</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-subtle" type="button" id="btn-cancel-settings">Cancel</button>
+        <button class="btn-accent" type="button" id="btn-save-settings">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Inline Input / Confirm Modal (avoids window.prompt/confirm issues in WKWebView) -->
+  <div class="modal-backdrop hidden" id="backdrop-dialog">
+    <div class="modal-card" style="width: min(380px, 90vw);" role="dialog" aria-label="Dialog">
+      <div class="modal-header">
+        <span class="modal-title" id="dialog-title">New File</span>
+        <button class="icon-btn" id="btn-dialog-close" data-icon="close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label class="field-label" id="dialog-label" for="dialog-input"></label>
+          <input class="field-input field-input-mono" id="dialog-input" type="text" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="output-line-meta hidden" id="dialog-message"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-subtle" type="button" id="btn-dialog-cancel">Cancel</button>
+        <button class="btn-accent" type="button" id="btn-dialog-confirm">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Context Menu -->
+  <div class="context-menu hidden" id="file-context-menu"></div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast"></div>
+
+  <script src="icons.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
