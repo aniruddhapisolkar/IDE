@@ -1,0 +1,6 @@
+Optimize.app/
+.DS_Store
+*.swp
+*.tmp
+scripts/Optimize.iconset/
+scripts/Optimize_1024.png
