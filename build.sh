@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_DIR="$ROOT_DIR/Optimize.app"
+APP_DIR="$ROOT_DIR/Lattice.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -25,17 +25,17 @@ echo "==> Compiling Swift sources (${#SWIFT_FILES[@]} files)..."
 swiftc -O \
     -framework Cocoa \
     -framework WebKit \
-    -o "$MACOS_DIR/Optimize" \
+    -o "$MACOS_DIR/Lattice" \
     "${SWIFT_FILES[@]}"
 
 echo "==> Copying Info.plist and resources..."
 cp "$ROOT_DIR/Info.plist" "$CONTENTS_DIR/Info.plist"
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
 
-if [ -f "$ROOT_DIR/Resources/Optimize.icns" ]; then
-    cp "$ROOT_DIR/Resources/Optimize.icns" "$RESOURCES_DIR/Optimize.icns"
+if [ -f "$ROOT_DIR/Resources/Lattice.icns" ]; then
+    cp "$ROOT_DIR/Resources/Lattice.icns" "$RESOURCES_DIR/Lattice.icns"
 else
-    echo "Warning: $ROOT_DIR/Resources/Optimize.icns not found" >&2
+    echo "Warning: $ROOT_DIR/Resources/Lattice.icns not found" >&2
 fi
 
 if [ -d "$ROOT_DIR/Resources/ui" ]; then

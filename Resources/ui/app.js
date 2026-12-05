@@ -1,15 +1,42 @@
-/* Optimize — Zero-dependency vanilla JS frontend aligned with CONTRACT.md */
+/* Lattice — zero-dependency vanilla JS frontend aligned with CONTRACT.md */
 (function () {
   'use strict';
 
   // ---------------------------------------------------------------------------
-  // 1. State
+  // 1. Providers & State
   // ---------------------------------------------------------------------------
+  // Any OpenAI-compatible endpoint works. Presets only fill in the base URL and
+  // a suggested model; every field stays editable, so providers that are not
+  // listed here are supported through "Custom / other".
+  const PROVIDERS = [
+    { id: 'openrouter', name: 'OpenRouter', base: 'https://openrouter.ai/api/v1', model: '', note: 'One key for most models. Create a key at openrouter.ai/keys' },
+    { id: 'openai', name: 'OpenAI', base: 'https://api.openai.com/v1', model: '', note: 'Key from platform.openai.com/api-keys' },
+    { id: 'anthropic', name: 'Anthropic (Claude)', base: 'https://api.anthropic.com/v1', model: '', note: 'Claude through the OpenAI-compatible endpoint. Key from console.anthropic.com' },
+    { id: 'google', name: 'Google Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: '', note: 'Key from aistudio.google.com/apikey' },
+    { id: 'opencode', name: 'OpenCode (Console)', base: 'https://opencode.ai/inference/openai/v1', model: '', note: 'OpenCode Console gateway. Key from opencode.ai/console' },
+    { id: 'groq', name: 'Groq', base: 'https://api.groq.com/openai/v1', model: '', note: 'Very fast inference. Key from console.groq.com/keys' },
+    { id: 'mistral', name: 'Mistral', base: 'https://api.mistral.ai/v1', model: '', note: 'Key from console.mistral.ai' },
+    { id: 'deepseek', name: 'DeepSeek', base: 'https://api.deepseek.com/v1', model: '', note: 'Key from platform.deepseek.com' },
+    { id: 'xai', name: 'xAI (Grok)', base: 'https://api.x.ai/v1', model: '', note: 'Key from console.x.ai' },
+    { id: 'together', name: 'Together AI', base: 'https://api.together.xyz/v1', model: '', note: 'Key from api.together.ai/settings/api-keys' },
+    { id: 'fireworks', name: 'Fireworks', base: 'https://api.fireworks.ai/inference/v1', model: '', note: 'Key from fireworks.ai/account/api-keys' },
+    { id: 'cerebras', name: 'Cerebras', base: 'https://api.cerebras.ai/v1', model: '', note: 'Key from cloud.cerebras.ai' },
+    { id: 'perplexity', name: 'Perplexity', base: 'https://api.perplexity.ai', model: '', note: 'Key from perplexity.ai/settings/api' },
+    { id: 'cohere', name: 'Cohere', base: 'https://api.cohere.ai/compatibility/v1', model: '', note: 'Key from dashboard.cohere.com/api-keys' },
+    { id: 'custom', name: 'Custom / other (OpenAI-compatible)', base: '', model: '', note: 'Anything that speaks /chat/completions — enter its base URL and a model id.' },
+    { id: '[redacted]', name: '[redacted] (local)', base: 'http://localhost:11434/v1', model: 'llama3.2', note: 'Local server, no key needed. Run: [redacted] serve' },
+    { id: 'lmstudio', name: 'LM Studio (local)', base: 'http://localhost:1234/v1', model: '', note: 'Start the local server in LM Studio, then load models.' },
+    { id: 'llamacpp', name: 'llama.cpp (local)', base: 'http://localhost:8080/v1', model: '', note: 'Start llama-server with --port 8080.' },
+    { id: 'vllm', name: 'vLLM (local)', base: 'http://localhost:8000/v1', model: '', note: 'vLLM OpenAI-compatible server.' }
+  ];
+
   const state = {
     settings: {
-      apiBaseUrl: 'http://localhost:11434/v1',
+      aiEnabled: false,
+      provider: '',
+      apiBaseUrl: '',
       apiKey: '',
-      model: 'llama3.2',
+      model: '',
       theme: 'dark',
       fontSize: 13,
       lastFolder: '',
@@ -17,50 +44,53 @@
       runCommand: ''
     },
     folderPath: '',
-    folderName: 'Optimize',
+    folderName: 'Lattice',
     recentFolders: [],
 
     sidebarOpen: true,
-    sidebarTab: 'files', // 'files' | 'search'
+    sidebarTab: 'files',
     filterQuery: '',
-    treeNodes: {}, // path -> { name, path, relativePath, isDirectory, size, loaded, expanded, children }
+    treeNodes: {},
     rootChildren: [],
-    selectedTreePath: '',
-    searchResults: { files: [], matches: [], query: '', truncated: false },
-    paletteFiles: [], // cached file paths for Cmd+K
+    selectedPath: '',
+    indexLoaded: false,
+    indexFiles: [],
+    search: { query: '', files: [], matches: [], truncated: false },
 
-    openFile: null, // { path, relativePath, name, content, savedContent, isBinary, truncated, previewMd }
+    openFile: null,
     editorVisible: false,
 
+    ai: {
+      open: false,
+      chatId: null,
+      title: '',
+      messages: [],
+      streaming: false,
+      attach: false,
+      lastPrompt: ''
+    },
     chats: [],
-    activeChatId: null,
-    activeChatTitle: '',
-    messages: [], // [{ id, role, content, timestamp, error?, streaming? }]
-    isChatStreaming: false,
-    lastUserMessage: '',
-    attachActiveFile: false,
+    historyOpen: false,
 
-    outputOpen: false,
-    isCommandRunning: false,
-    activeRunId: null,
-    outputLines: [], // [{ stream, text }]
-    lastExitCode: null,
-    lastDurationMs: null,
+    output: { open: false, running: false, runId: null, lines: [], exitCode: null, durationMs: null },
 
     paletteOpen: false,
     paletteIndex: 0,
     paletteItems: [],
     settingsOpen: false,
-    historyOpen: false,
-    foldersPopoverOpen: false,
+    foldersOpen: false,
     dialogOpen: false,
     dialogConfirmCb: null
   };
 
   let reqCounter = 0;
   const pendingRequests = new Map();
-  let searchDebounce = null;
   let toastTimer = null;
+  let filterTimer = null;
+  let gutterTimer = null;
+  let gutterLines = 0;
+  let outputRaf = 0;
+  let aiRaf = 0;
 
   // ---------------------------------------------------------------------------
   // 2. DOM Helpers
@@ -69,13 +99,12 @@
 
   const dom = {
     titlebar: $('titlebar'),
-    btnHistory: $('btn-history'),
+    btnFiles: $('btn-files'),
     btnPalette: $('btn-palette'),
-    btnNewChat: $('btn-new-chat'),
-    btnFolderSwitcher: $('btn-folder-switcher'),
-    titlebarFolderName: $('titlebar-folder-name'),
-    btnToggleFiles: $('btn-toggle-files'),
-    btnToggleOutput: $('btn-toggle-output'),
+    btnFolder: $('btn-folder'),
+    folderName: $('folder-name'),
+    btnAi: $('btn-ai'),
+    btnOutput: $('btn-output'),
     btnSettings: $('btn-settings'),
 
     sidebar: $('sidebar'),
@@ -84,67 +113,57 @@
     tabSearch: $('tab-search'),
     btnNewFile: $('btn-new-file'),
     btnNewFolder: $('btn-new-folder'),
-    btnRefreshTree: $('btn-refresh-tree'),
-    btnCloseSidebar: $('btn-close-sidebar'),
-    sidebarFilterInput: $('sidebar-filter-input'),
-    sidebarFilterClear: $('sidebar-filter-clear'),
+    filterInput: $('filter-input'),
+    filterClear: $('filter-clear'),
     fileTree: $('file-tree'),
 
-    chatPane: $('chat-pane'),
-    chatPaneTitle: $('chat-pane-title'),
-    btnToggleEditorSplit: $('btn-toggle-editor-split'),
-    chatScroll: $('chat-scroll'),
-    chatIdle: $('chat-idle'),
-    idleFolderLabel: $('idle-folder-label'),
-    idleShortcutHint: $('idle-shortcut-hint'),
-    idleInput: $('idle-input'),
-    idleDiagnostic: $('idle-diagnostic'),
-    idleDiagnosticActions: $('idle-diagnostic-actions'),
-    btnIdleRetry: $('btn-idle-retry'),
-    chatMessages: $('chat-messages'),
-    composerDock: $('composer-dock'),
-    composerInput: $('composer-input'),
-    btnAttachActiveFile: $('btn-attach-active-file'),
-    attachFileLabel: $('attach-file-label'),
-    btnStopChat: $('btn-stop-chat'),
-    btnSendChat: $('btn-send-chat'),
-
     editorPane: $('editor-pane'),
-    editorDirtyDot: $('editor-dirty-dot'),
-    editorFilePath: $('editor-file-path'),
-    btnMdPreview: $('btn-md-preview'),
-    btnEditorAsk: $('btn-editor-ask'),
-    btnEditorSave: $('btn-editor-save'),
-    btnEditorCopyPath: $('btn-editor-copy-path'),
-    btnEditorClose: $('btn-editor-close'),
+    editorDirty: $('editor-dirty'),
+    editorPath: $('editor-path'),
+    btnPreview: $('btn-preview'),
+    btnAsk: $('btn-ask'),
+    btnSave: $('btn-save'),
+    btnCloseFile: $('btn-close-file'),
+    editorBody: $('editor-body'),
     editorGutter: $('editor-gutter'),
     editorTextarea: $('editor-textarea'),
     editorPreview: $('editor-preview'),
+    emptyState: $('empty-state'),
+    emptyTitle: $('empty-title'),
+    emptySub: $('empty-sub'),
+    btnEmptyOpen: $('btn-empty-open'),
+
+    aiPanel: $('ai-panel'),
+    aiTitle: $('ai-title'),
+    btnAiHistory: $('btn-ai-history'),
+    btnAiNew: $('btn-ai-new'),
+    btnAiClose: $('btn-ai-close'),
+    aiScroll: $('ai-scroll'),
+    aiEmpty: $('ai-empty'),
+    aiEmptyHint: $('ai-empty-hint'),
+    aiMessages: $('ai-messages'),
+    aiComposer: $('ai-composer'),
+    btnAttachFile: $('btn-attach-file'),
+    attachLabel: $('attach-label'),
+    aiInput: $('ai-input'),
+    btnAiSend: $('btn-ai-send'),
+    btnAiStop: $('btn-ai-stop'),
+    aiHistory: $('ai-history'),
+    btnAiHistoryClose: $('btn-ai-history-close'),
+    aiHistoryList: $('ai-history-list'),
 
     outputDrawer: $('output-drawer'),
     outputResizer: $('output-resizer'),
-    outputCmdInput: $('output-cmd-input'),
+    outputCmd: $('output-cmd'),
     outputStatus: $('output-status'),
-    btnDrawerRun: $('btn-drawer-run'),
-    btnDrawerStop: $('btn-drawer-stop'),
-    btnDrawerToChat: $('btn-drawer-to-chat'),
-    btnDrawerClear: $('btn-drawer-clear'),
-    btnDrawerClose: $('btn-drawer-close'),
+    btnOutputRun: $('btn-output-run'),
+    btnOutputStop: $('btn-output-stop'),
+    btnOutputClear: $('btn-output-clear'),
+    btnOutputClose: $('btn-output-close'),
     outputLog: $('output-log'),
 
-    btnFooterRun: $('btn-footer-run'),
-    footerRunIcon: $('footer-run-icon'),
-    footerRunLabel: $('footer-run-label'),
-    footerStatusMsg: $('footer-status-msg'),
-    btnFooterModel: $('btn-footer-model'),
-    footerModelLabel: $('footer-model-label'),
-
-    popoverHistory: $('popover-history'),
-    btnCloseHistory: $('btn-close-history'),
-    historyList: $('history-list'),
-
     popoverFolders: $('popover-folders'),
-    btnPopoverOpenFolder: $('btn-popover-open-folder'),
+    btnOpenFolder: $('btn-open-folder'),
     folderList: $('folder-list'),
 
     backdropPalette: $('backdrop-palette'),
@@ -152,22 +171,29 @@
     paletteResults: $('palette-results'),
 
     backdropSettings: $('backdrop-settings'),
-    btnCloseSettings: $('btn-close-settings'),
+    btnSettingsClose: $('btn-settings-close'),
+    switchAi: $('switch-ai'),
+    aiSettings: $('ai-settings'),
+    settingProvider: $('setting-provider'),
+    providerNote: $('provider-note'),
     settingBaseUrl: $('setting-base-url'),
     settingModel: $('setting-model'),
+    modelList: $('model-list'),
+    btnFetchModels: $('btn-fetch-models'),
     settingApiKey: $('setting-api-key'),
-    btnToggleKeyVis: $('btn-toggle-key-vis'),
-    settingRunCmd: $('setting-run-cmd'),
-    themeBtnDark: $('theme-btn-dark'),
-    themeBtnLight: $('theme-btn-light'),
+    btnKeyVis: $('btn-key-vis'),
+    themeDark: $('theme-dark'),
+    themeLight: $('theme-light'),
     settingFontSize: $('setting-font-size'),
     settingFontSizeVal: $('setting-font-size-val'),
-    btnResetFontSize: $('btn-reset-font-size'),
-    btnCancelSettings: $('btn-cancel-settings'),
-    btnSaveSettings: $('btn-save-settings'),
+    btnResetFont: $('btn-reset-font'),
+    settingRunCmd: $('setting-run-cmd'),
+    btnSettingsCancel: $('btn-settings-cancel'),
+    btnSettingsSave: $('btn-settings-save'),
 
     backdropDialog: $('backdrop-dialog'),
     dialogTitle: $('dialog-title'),
+    dialogField: $('dialog-field'),
     dialogLabel: $('dialog-label'),
     dialogInput: $('dialog-input'),
     dialogMessage: $('dialog-message'),
@@ -175,7 +201,7 @@
     btnDialogCancel: $('btn-dialog-cancel'),
     btnDialogConfirm: $('btn-dialog-confirm'),
 
-    fileContextMenu: $('file-context-menu'),
+    fileMenu: $('file-menu'),
     toast: $('toast')
   };
 
@@ -194,7 +220,7 @@
     return Boolean(
       window.webkit &&
       window.webkit.messageHandlers &&
-      window.webkit.messageHandlers.optimize
+      window.webkit.messageHandlers.lattice
     );
   }
 
@@ -204,13 +230,12 @@
       pendingRequests.set(id, onReply);
     }
     if (hasNativeBridge()) {
-      window.webkit.messageHandlers.optimize.postMessage({
+      window.webkit.messageHandlers.lattice.postMessage({
         id,
         type,
         payload: payload || {}
       });
     } else {
-      // Graceful browser fallback when previewing UI outside WKWebView
       if (type !== 'startWindowDrag' && type !== 'appReady') {
         showToast('Native Swift bridge unavailable in browser preview', true);
       }
@@ -220,14 +245,13 @@
   }
 
   // Must be defined synchronously BEFORE posting appReady (CONTRACT.md §1.2)
-  window.optimizeReceive = function (msg) {
+  window.latticeReceive = function (msg) {
     if (!msg || typeof msg !== 'object') return;
     const { id, type, ok, payload, error } = msg;
     const data = payload && typeof payload === 'object' ? payload : {};
 
     if (id && pendingRequests.has(id)) {
       const cb = pendingRequests.get(id);
-      // Keep handler for multi-event streams (command* / chat*) until terminal event
       const isStreamEvent =
         type === 'commandStarted' ||
         type === 'commandOutput' ||
@@ -249,13 +273,13 @@
 
     switch (type) {
       case 'settings':
-        handleSettingsReceived(data);
+        handleSettings(data);
         break;
       case 'folderOpened':
-        handleFolderOpened(data);
+        if (ok) handleFolderOpened(data);
         break;
       case 'treeList':
-        handleTreeList(data);
+        if (ok) handleTreeList(data);
         break;
       case 'fileContent':
         if (ok) handleFileContent(data);
@@ -282,7 +306,7 @@
         handleCommandExit(data);
         break;
       case 'commandStopped':
-        handleCommandStopped(data);
+        if (ok) handleCommandStopped();
         break;
       case 'chatStarted':
         handleChatStarted(data);
@@ -297,7 +321,7 @@
         handleChatError(data, error);
         break;
       case 'chatStopped':
-        handleChatStopped(data);
+        handleChatStopped();
         break;
       case 'chatsList':
         if (ok) handleChatsList(data);
@@ -317,7 +341,7 @@
   };
 
   // ---------------------------------------------------------------------------
-  // 4. Utilities & Markdown Renderer (Zero Dependencies)
+  // 4. Utilities & Markdown Renderer
   // ---------------------------------------------------------------------------
   function escapeHtml(str) {
     return String(str)
@@ -334,26 +358,19 @@
     dom.toast.classList.toggle('error', Boolean(isError));
     dom.toast.classList.add('visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      dom.toast.classList.remove('visible');
-    }, 2800);
+    toastTimer = setTimeout(() => dom.toast.classList.remove('visible'), 2600);
   }
 
-  function setFooterStatus(text) {
-    dom.footerStatusMsg.textContent = text || '';
-  }
-
-  function copyText(text, toastLabel) {
+  function copyText(text, label) {
+    const done = () => showToast(label || 'Copied');
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => {
-        showToast(toastLabel || 'Copied to clipboard');
-      }).catch(() => fallbackCopy(text, toastLabel));
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, label));
     } else {
-      fallbackCopy(text, toastLabel);
+      fallbackCopy(text, label);
     }
   }
 
-  function fallbackCopy(text, toastLabel) {
+  function fallbackCopy(text, label) {
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
@@ -362,121 +379,102 @@
     ta.select();
     try {
       document.execCommand('copy');
-      showToast(toastLabel || 'Copied to clipboard');
+      showToast(label || 'Copied');
     } catch (_) {
       showToast('Copy failed', true);
     }
     document.body.removeChild(ta);
   }
 
-  function autoResizeTextarea(el) {
+  function autoGrow(el) {
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = Math.min(el.scrollHeight, 180) + 'px';
+    el.style.height = Math.min(el.scrollHeight, 132) + 'px';
   }
 
   function formatInlineMarkdown(escapedText) {
     const codeSpans = [];
     let s = escapedText.replace(/`([^`\n]+)`/g, (_, code) => {
-      const idx = codeSpans.length;
       codeSpans.push('<code class="inline-code">' + code + '</code>');
-      return '\x00CODE' + idx + '\x00';
+      return '\x00CODE' + (codeSpans.length - 1) + '\x00';
     });
 
-    // Links [label](https://...)
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-    // Bold **text** or __text__
     s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-    // Strikethrough ~~text~~
     s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-    // Italic *text*
     s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
-
-    s = s.replace(/\x00CODE(\d+)\x00/g, (_, idx) => codeSpans[Number(idx)] || '');
-    return s;
+    return s.replace(/\x00CODE(\d+)\x00/g, (_, idx) => codeSpans[Number(idx)] || '');
   }
 
   function renderMarkdown(raw) {
     if (!raw) return '';
-    const text = String(raw).replace(/\r\n/g, '\n');
-    const lines = text.split('\n');
+    const lines = String(raw).replace(/\r\n/g, '\n').split('\n');
     const out = [];
     let i = 0;
 
     while (i < lines.length) {
       const line = lines[i];
 
-      // Fenced code blocks ```lang
-      const fenceMatch = line.match(/^\s*```([a-zA-Z0-9_+-]*)\s*$/);
-      if (fenceMatch) {
-        const lang = fenceMatch[1] || 'text';
+      const fence = line.match(/^\s*```([a-zA-Z0-9_+-]*)\s*$/);
+      if (fence) {
+        const lang = fence[1] || 'text';
         const codeLines = [];
         i += 1;
         while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
           codeLines.push(lines[i]);
           i += 1;
         }
-        if (i < lines.length) i += 1; // consume closing ```
-        const codeRaw = codeLines.join('\n');
-        const copyIcon = window.OptimizeIcons ? window.OptimizeIcons.iconSvg('copy') : '';
+        if (i < lines.length) i += 1;
+        const copyIcon = window.LatticeIcons ? window.LatticeIcons.iconSvg('copy') : '';
         out.push(
           '<div class="md-code-block">' +
             '<div class="md-code-header">' +
               '<span>' + escapeHtml(lang) + '</span>' +
               '<button type="button" class="md-code-copy" data-copy-code="1">' + copyIcon + '<span>Copy</span></button>' +
             '</div>' +
-            '<pre><code>' + escapeHtml(codeRaw) + '</code></pre>' +
+            '<pre><code>' + escapeHtml(codeLines.join('\n')) + '</code></pre>' +
           '</div>'
         );
         continue;
       }
 
-      // Blank line
       if (/^\s*$/.test(line)) {
         i += 1;
         continue;
       }
 
-      // Horizontal rule
       if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
         out.push('<hr>');
         i += 1;
         continue;
       }
 
-      // Headings
-      const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
-      if (headingMatch) {
-        const lvl = headingMatch[1].length;
-        out.push('<h' + lvl + '>' + formatInlineMarkdown(escapeHtml(headingMatch[2])) + '</h' + lvl + '>');
+      const heading = line.match(/^(#{1,4})\s+(.+)$/);
+      if (heading) {
+        const lvl = heading[1].length;
+        out.push('<h' + lvl + '>' + formatInlineMarkdown(escapeHtml(heading[2])) + '</h' + lvl + '>');
         i += 1;
         continue;
       }
 
-      // Blockquote
       if (/^\s*>\s?/.test(line)) {
-        const bqLines = [];
+        const quoted = [];
         while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-          bqLines.push(lines[i].replace(/^\s*>\s?/, ''));
+          quoted.push(lines[i].replace(/^\s*>\s?/, ''));
           i += 1;
         }
-        out.push('<blockquote>' + formatInlineMarkdown(escapeHtml(bqLines.join('\n'))).replace(/\n/g, '<br>') + '</blockquote>');
+        out.push('<blockquote>' + formatInlineMarkdown(escapeHtml(quoted.join('\n'))).replace(/\n/g, '<br>') + '</blockquote>');
         continue;
       }
 
-      // Simple Markdown table
-      if (
-        line.includes('|') &&
-        i + 1 < lines.length &&
-        /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])
-      ) {
-        const splitRow = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-        const headers = splitRow(line);
-        i += 2; // skip header & separator
+      if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+        const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+        const headers = cells(line);
+        i += 2;
         const rows = [];
         while (i < lines.length && lines[i].includes('|') && !/^\s*$/.test(lines[i])) {
-          rows.push(splitRow(lines[i]));
+          rows.push(cells(lines[i]));
           i += 1;
         }
         let tbl = '<table><thead><tr>' +
@@ -485,12 +483,10 @@
         for (let r = 0; r < rows.length; r++) {
           tbl += '<tr>' + rows[r].map((c) => '<td>' + formatInlineMarkdown(escapeHtml(c)) + '</td>').join('') + '</tr>';
         }
-        tbl += '</tbody></table>';
-        out.push(tbl);
+        out.push(tbl + '</tbody></table>');
         continue;
       }
 
-      // Unordered list
       if (/^\s*[-*+]\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
@@ -501,7 +497,6 @@
         continue;
       }
 
-      // Ordered list
       if (/^\s*\d+\.\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
@@ -512,8 +507,7 @@
         continue;
       }
 
-      // Paragraph
-      const paraLines = [];
+      const para = [];
       while (
         i < lines.length &&
         !/^\s*$/.test(lines[i]) &&
@@ -523,31 +517,30 @@
         !/^\s*[-*+]\s+/.test(lines[i]) &&
         !/^\s*\d+\.\s+/.test(lines[i])
       ) {
-        paraLines.push(lines[i]);
+        para.push(lines[i]);
         i += 1;
       }
-      out.push('<p>' + formatInlineMarkdown(escapeHtml(paraLines.join('\n'))).replace(/\n/g, '<br>') + '</p>');
+      out.push('<p>' + formatInlineMarkdown(escapeHtml(para.join('\n'))).replace(/\n/g, '<br>') + '</p>');
     }
 
     return out.join('');
   }
 
-  function formatRelativeTime(iso) {
+  function relativeTime(iso) {
     if (!iso) return '';
     const d = new Date(iso);
     if (isNaN(d.getTime())) return '';
-    const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
-    if (diffSec < 60) return 'just now';
-    if (diffSec < 3600) return Math.floor(diffSec / 60) + 'm ago';
-    if (diffSec < 86400) return Math.floor(diffSec / 3600) + 'h ago';
-    return Math.floor(diffSec / 86400) + 'd ago';
+    const sec = Math.floor((Date.now() - d.getTime()) / 1000);
+    if (sec < 60) return 'just now';
+    if (sec < 3600) return Math.floor(sec / 60) + 'm ago';
+    if (sec < 86400) return Math.floor(sec / 3600) + 'h ago';
+    return Math.floor(sec / 86400) + 'd ago';
   }
 
   function dirname(p) {
     if (!p) return '';
     const idx = p.lastIndexOf('/');
-    if (idx <= 0) return p;
-    return p.slice(0, idx);
+    return idx <= 0 ? p : p.slice(0, idx);
   }
 
   function basename(p) {
@@ -557,78 +550,159 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Settings & Theme
+  // 5. Settings, Theme & Providers
   // ---------------------------------------------------------------------------
-  function applyThemeAndFont(settings) {
-    const theme = settings.theme === 'light' ? 'light' : 'dark';
-    const fontSize = Math.min(20, Math.max(11, Number(settings.fontSize) || 13));
+  function providerById(id) {
+    for (let i = 0; i < PROVIDERS.length; i++) {
+      if (PROVIDERS[i].id === id) return PROVIDERS[i];
+    }
+    return null;
+  }
+
+  function fillProviderSelect() {
+    let html = '<option value="">Choose a provider…</option>';
+    for (let i = 0; i < PROVIDERS.length; i++) {
+      html += '<option value="' + PROVIDERS[i].id + '">' + escapeHtml(PROVIDERS[i].name) + '</option>';
+    }
+    dom.settingProvider.innerHTML = html;
+  }
+
+  function applyTheme() {
+    const theme = state.settings.theme === 'light' ? 'light' : 'dark';
+    const fontSize = Math.min(20, Math.max(11, Number(state.settings.fontSize) || 13));
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.style.setProperty('--font-size', fontSize + 'px');
-
-    dom.themeBtnDark.classList.toggle('active', theme === 'dark');
-    dom.themeBtnLight.classList.toggle('active', theme === 'light');
+    dom.themeDark.classList.toggle('active', theme === 'dark');
+    dom.themeLight.classList.toggle('active', theme === 'light');
     dom.settingFontSize.value = String(fontSize);
     dom.settingFontSizeVal.textContent = fontSize + 'px';
-
-    dom.footerModelLabel.textContent = settings.model || 'Configure model';
-    if (settings.runCommand && !dom.outputCmdInput.value) {
-      dom.outputCmdInput.value = settings.runCommand;
-    }
-    updateFooterRunLabel();
   }
 
-  function handleSettingsReceived(data) {
+  function applyAIVisibility() {
+    const on = Boolean(state.settings.aiEnabled);
+    dom.btnAi.classList.toggle('hidden', !on);
+    if (!on) {
+      state.ai.open = false;
+      state.historyOpen = false;
+      dom.aiHistory.classList.add('hidden');
+    }
+    renderEditor();
+    renderAI();
+  }
+
+  function handleSettings(data) {
     state.settings = Object.assign({}, state.settings, data);
-    if (Array.isArray(data.recentFolders)) {
-      state.recentFolders = data.recentFolders;
-    }
-    applyThemeAndFont(state.settings);
-    if (state.settingsOpen) {
-      populateSettingsModal();
-    }
+    if (Array.isArray(data.recentFolders)) state.recentFolders = data.recentFolders;
+    applyTheme();
+    applyAIVisibility();
+    if (state.settingsOpen) populateSettings();
   }
 
-  function populateSettingsModal() {
-    dom.settingBaseUrl.value = state.settings.apiBaseUrl || 'http://localhost:11434/v1';
+  function populateSettings() {
+    fillProviderSelect();
+    dom.switchAi.classList.toggle('on', Boolean(state.settings.aiEnabled));
+    dom.switchAi.setAttribute('aria-checked', state.settings.aiEnabled ? 'true' : 'false');
+    dom.aiSettings.classList.toggle('hidden', !state.settings.aiEnabled);
+    dom.settingProvider.value = state.settings.provider || '';
+    dom.settingBaseUrl.value = state.settings.apiBaseUrl || '';
     dom.settingModel.value = state.settings.model || '';
     dom.settingApiKey.value = state.settings.apiKey || '';
     dom.settingRunCmd.value = state.settings.runCommand || '';
-    applyThemeAndFont(state.settings);
+    const p = providerById(state.settings.provider);
+    dom.providerNote.textContent = p && p.note
+      ? p.note
+      : 'Pick a provider, then load its model list or type a model id.';
+    applyTheme();
   }
 
-  function openSettingsModal() {
-    closePopovers();
+  function openSettings() {
+    closeFoldersPopover();
     closePalette();
     state.settingsOpen = true;
-    populateSettingsModal();
+    populateSettings();
     dom.backdropSettings.classList.remove('hidden');
-    dom.settingBaseUrl.focus();
   }
 
-  function closeSettingsModal() {
+  function closeSettings() {
     state.settingsOpen = false;
     dom.backdropSettings.classList.add('hidden');
   }
 
-  function saveSettingsFromModal() {
-    const theme = dom.themeBtnLight.classList.contains('active') ? 'light' : 'dark';
-    const fontSize = Math.min(20, Math.max(11, parseInt(dom.settingFontSize.value, 10) || 13));
+  function saveSettings(options) {
+    const opts = options || {};
+    const aiEnabled = dom.switchAi.classList.contains('on');
     const payload = {
-      apiBaseUrl: dom.settingBaseUrl.value.trim() || 'http://localhost:11434/v1',
-      model: dom.settingModel.value.trim() || 'llama3.2',
+      aiEnabled,
+      provider: dom.settingProvider.value,
+      apiBaseUrl: dom.settingBaseUrl.value.trim(),
+      model: dom.settingModel.value.trim(),
       apiKey: dom.settingApiKey.value,
       runCommand: dom.settingRunCmd.value.trim(),
-      theme,
-      fontSize
+      theme: dom.themeLight.classList.contains('active') ? 'light' : 'dark',
+      fontSize: Math.min(20, Math.max(11, parseInt(dom.settingFontSize.value, 10) || 13))
     };
-    state.settings = Object.assign({}, state.settings, payload);
-    applyThemeAndFont(state.settings);
-    if (payload.runCommand) {
-      dom.outputCmdInput.value = payload.runCommand;
+
+    if (opts.validate !== false && aiEnabled) {
+      if (!payload.apiBaseUrl) {
+        showToast('Add the base URL of your AI provider', true);
+        return false;
+      }
+      if (!payload.model) {
+        showToast('Choose or type a model id', true);
+        dom.settingModel.focus();
+        return false;
+      }
     }
+
+    state.settings = Object.assign({}, state.settings, payload);
+    applyTheme();
+    applyAIVisibility();
     sendToSwift('saveSettings', payload);
-    closeSettingsModal();
-    showToast('Settings saved');
+    if (payload.runCommand) dom.outputCmd.value = payload.runCommand;
+
+    if (opts.close !== false) {
+      closeSettings();
+      showToast('Settings saved');
+    }
+    return true;
+  }
+
+  function onProviderChange() {
+    const p = providerById(dom.settingProvider.value);
+    if (!p) {
+      dom.providerNote.textContent = 'Pick a provider, then load its model list or type a model id.';
+      return;
+    }
+    if (p.base) dom.settingBaseUrl.value = p.base;
+    dom.settingModel.value = p.model || '';
+    dom.providerNote.textContent = p.note || '';
+  }
+
+  function fetchModels() {
+    if (!dom.settingBaseUrl.value.trim()) {
+      showToast('Add a base URL first', true);
+      dom.settingBaseUrl.focus();
+      return;
+    }
+    saveSettings({ close: false, validate: false });
+    dom.btnFetchModels.disabled = true;
+    dom.btnFetchModels.textContent = 'Loading…';
+    sendToSwift('listModels', {}, (msg) => {
+      dom.btnFetchModels.disabled = false;
+      dom.btnFetchModels.textContent = 'Load models';
+      if (!msg.ok) {
+        showToast(msg.error || 'Could not load models', true);
+        return;
+      }
+      const models = (msg.payload && msg.payload.models) || [];
+      if (!models.length) {
+        showToast('No models returned — type the id instead', true);
+        return;
+      }
+      dom.modelList.innerHTML = models.map((m) => '<option value="' + escapeHtml(m) + '"></option>').join('');
+      dom.settingModel.focus();
+      showToast(models.length + ' models available — start typing');
+    });
   }
 
   function adjustFontSize(delta) {
@@ -636,10 +710,8 @@
       ? 13
       : Math.min(20, Math.max(11, (Number(state.settings.fontSize) || 13) + delta));
     state.settings.fontSize = next;
-    applyThemeAndFont(state.settings);
+    applyTheme();
     sendToSwift('saveSettings', { fontSize: next });
-    setFooterStatus('Text size ' + next + 'px');
-    setTimeout(() => setFooterStatus(''), 1500);
   }
 
   // ---------------------------------------------------------------------------
@@ -651,32 +723,18 @@
       state.folderPath = data.path;
       state.folderName = data.name || basename(data.path);
     }
-    if (Array.isArray(data.recentFolders)) {
-      state.recentFolders = data.recentFolders;
-    }
+    if (Array.isArray(data.recentFolders)) state.recentFolders = data.recentFolders;
+
     state.treeNodes = {};
     state.rootChildren = [];
-    state.paletteFiles = [];
-    state.selectedTreePath = '';
+    state.selectedPath = '';
+    state.indexLoaded = false;
+    state.indexFiles = [];
 
-    dom.titlebarFolderName.textContent = state.folderName;
-    dom.idleFolderLabel.textContent = state.folderName;
-    dom.idleShortcutHint.textContent = '⌘O';
-
-    // Load root directory & file index for Cmd+K
+    dom.folderName.textContent = state.folderName;
+    renderEditor();
+    renderTree();
     sendToSwift('listTree', { path: state.folderPath, depth: 1 });
-    refreshPaletteFilesIndex();
-    renderFileTree();
-  }
-
-  function refreshPaletteFilesIndex() {
-    if (!state.folderPath) return;
-    sendToSwift('searchFiles', {
-      query: '',
-      path: state.folderPath,
-      mode: 'filename',
-      maxResults: 200
-    });
   }
 
   function handleTreeList(data) {
@@ -686,16 +744,15 @@
     if (data.rootPath && !state.folderPath) {
       state.folderPath = data.rootPath;
       state.folderName = basename(data.rootPath);
-      dom.titlebarFolderName.textContent = state.folderName;
-      dom.idleFolderLabel.textContent = state.folderName;
+      dom.folderName.textContent = state.folderName;
     }
 
-    function ingestEntries(list) {
+    function ingest(list) {
       const childPaths = [];
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
         const existing = state.treeNodes[e.path];
-        const nested = Array.isArray(e.children) && e.children.length > 0 ? ingestEntries(e.children) : null;
+        const nested = Array.isArray(e.children) && e.children.length ? ingest(e.children) : null;
         state.treeNodes[e.path] = {
           name: e.name,
           path: e.path,
@@ -711,8 +768,7 @@
       return childPaths;
     }
 
-    const childPaths = ingestEntries(entries);
-
+    const childPaths = ingest(entries);
     if (dirPath === state.folderPath) {
       state.rootChildren = childPaths;
     } else if (state.treeNodes[dirPath]) {
@@ -721,31 +777,55 @@
       state.treeNodes[dirPath].expanded = true;
     }
 
-    renderFileTree();
+    renderTree();
+    if (state.paletteOpen) renderPalette();
   }
 
-  function toggleSidebar(forceState) {
-    state.sidebarOpen = typeof forceState === 'boolean' ? forceState : !state.sidebarOpen;
+  function toggleSidebar(force) {
+    state.sidebarOpen = typeof force === 'boolean' ? force : !state.sidebarOpen;
     dom.sidebar.classList.toggle('collapsed', !state.sidebarOpen);
-    dom.btnToggleFiles.classList.toggle('active', state.sidebarOpen);
+    dom.btnFiles.classList.toggle('active', state.sidebarOpen);
   }
 
   function setSidebarTab(tab) {
     state.sidebarTab = tab;
     dom.tabFiles.classList.toggle('active', tab === 'files');
     dom.tabSearch.classList.toggle('active', tab === 'search');
-    dom.sidebarFilterInput.placeholder = tab === 'files' ? 'Filter files…' : 'Search text in workspace…';
-    if (tab === 'search' && state.filterQuery.trim()) {
-      runSidebarContentSearch(state.filterQuery.trim());
-    } else {
-      renderFileTree();
-    }
+    dom.filterInput.placeholder = tab === 'files' ? 'Filter files…' : 'Search in files…';
+    renderTree();
   }
 
-  function runSidebarContentSearch(query) {
+  function loadIndex() {
+    if (state.indexLoaded || !state.folderPath) return;
+    state.indexLoaded = true;
+    sendToSwift('searchFiles', {
+      query: '',
+      path: state.folderPath,
+      mode: 'filename',
+      maxResults: 400
+    });
+  }
+
+  function handleSearchResults(data) {
+    if (data.query === '' && Array.isArray(data.files)) {
+      state.indexFiles = data.files;
+      if (state.paletteOpen) renderPalette();
+      if (state.filterQuery.trim()) renderTree();
+      return;
+    }
+    state.search = {
+      query: data.query || '',
+      files: Array.isArray(data.files) ? data.files : [],
+      matches: Array.isArray(data.matches) ? data.matches : [],
+      truncated: Boolean(data.truncated)
+    };
+    if (state.sidebarTab === 'search') renderSearch();
+  }
+
+  function runContentSearch(query) {
     if (!state.folderPath || !query) {
-      state.searchResults = { files: [], matches: [], query: '', truncated: false };
-      renderFileTree();
+      state.search = { query: '', files: [], matches: [], truncated: false };
+      renderTree();
       return;
     }
     sendToSwift('searchFiles', {
@@ -757,71 +837,55 @@
     });
   }
 
-  function handleSearchResults(data) {
-    if (data.query === '' && Array.isArray(data.files)) {
-      state.paletteFiles = data.files;
-      if (state.paletteOpen) renderPalette();
-      return;
-    }
-    state.searchResults = {
-      query: data.query || '',
-      files: Array.isArray(data.files) ? data.files : [],
-      matches: Array.isArray(data.matches) ? data.matches : [],
-      truncated: Boolean(data.truncated)
-    };
-    if (state.sidebarTab === 'search') {
-      renderSearchResults();
-    }
-  }
-
-  function renderSearchResults() {
-    const q = state.filterQuery.trim();
+  function renderSearch() {
     if (!state.folderPath) {
-      renderNoFolderEmptyState();
+      renderNoFolderTree();
       return;
     }
+    const q = state.filterQuery.trim();
     if (!q) {
       dom.fileTree.innerHTML = '<div class="tree-empty"><span>Type to search across workspace files.</span></div>';
       return;
     }
-    const { files, matches } = state.searchResults;
+    const matches = state.search.query === q ? state.search.matches : [];
+    const files = state.search.query === q ? state.search.files : [];
     if (!files.length && !matches.length) {
       dom.fileTree.innerHTML = '<div class="tree-empty"><span>No matches for "' + escapeHtml(q) + '".</span></div>';
       return;
     }
 
-    const grouped = new Map();
+    const groups = new Map();
     for (let i = 0; i < matches.length; i++) {
       const m = matches[i];
-      if (!grouped.has(m.path)) {
-        grouped.set(m.path, { relativePath: m.relativePath || m.path, items: [] });
+      if (!groups.has(m.path)) {
+        groups.set(m.path, { relativePath: m.relativePath || m.path, items: [] });
       }
-      grouped.get(m.path).items.push(m);
+      groups.get(m.path).items.push(m);
     }
 
     let html = '';
-    grouped.forEach((group, filePath) => {
-      html += '<div class="search-match-group">';
-      html += '<div class="search-match-file" data-open-path="' + escapeHtml(filePath) + '">' +
+    groups.forEach((group, filePath) => {
+      html += '<div class="search-group">';
+      html += '<div class="search-file" data-open-path="' + escapeHtml(filePath) + '">' +
         '<span class="tree-name">' + escapeHtml(group.relativePath) + '</span>' +
-        '<span class="search-match-count">' + group.items.length + '</span>' +
+        '<span class="search-count">' + group.items.length + '</span>' +
       '</div>';
       for (let j = 0; j < group.items.length; j++) {
         const m = group.items[j];
-        html += '<div class="search-match-line" data-open-path="' + escapeHtml(filePath) + '" data-line="' + m.line + '">' +
-          '<span class="search-match-lnum">' + m.line + '</span>' +
+        html += '<div class="search-line" data-open-path="' + escapeHtml(filePath) + '" data-line="' + m.line + '">' +
+          '<span class="search-lnum">' + m.line + '</span>' +
           '<span>' + escapeHtml((m.preview || '').trim()) + '</span>' +
         '</div>';
       }
       html += '</div>';
     });
 
-    if (files.length && grouped.size === 0) {
+    if (files.length && groups.size === 0) {
+      const icon = window.LatticeIcons.iconSvg('fileLines');
       for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        html += '<div class="tree-row" style="padding-left:12px" data-open-path="' + escapeHtml(f.path) + '">' +
-          '<span class="tree-file-icon">' + window.OptimizeIcons.iconSvg('fileLines') + '</span>' +
-          '<span class="tree-name">' + escapeHtml(f.relativePath || f.name) + '</span>' +
+        html += '<div class="tree-row" style="padding-left:8px" data-open-path="' + escapeHtml(files[i].path) + '">' +
+          '<span class="tree-file-icon">' + icon + '</span>' +
+          '<span class="tree-name">' + escapeHtml(files[i].relativePath || files[i].name) + '</span>' +
         '</div>';
       }
     }
@@ -829,53 +893,49 @@
     dom.fileTree.innerHTML = html;
   }
 
-  function renderNoFolderEmptyState() {
-    dom.fileTree.innerHTML =
-      '<div class="tree-empty">' +
-        '<span>No folder open.</span>' +
-        '<button class="btn-subtle" type="button" id="btn-tree-open-folder">Open Folder… ⌘O</button>' +
-      '</div>';
-    const btn = $('btn-tree-open-folder');
-    if (btn) {
-      btn.addEventListener('click', () => sendToSwift('openFolder', {}));
-    }
+  function renderNoFolderTree() {
+    dom.fileTree.innerHTML = '<div class="tree-empty">' +
+      '<span>No folder open.</span>' +
+      '<button class="text-btn" type="button" data-open-folder="1">Open Folder… ⌘O</button>' +
+    '</div>';
   }
 
-  function renderFileTree() {
+  function renderTree() {
     if (state.sidebarTab === 'search') {
-      renderSearchResults();
+      renderSearch();
       return;
     }
     if (!state.folderPath) {
-      renderNoFolderEmptyState();
+      renderNoFolderTree();
       return;
     }
 
     const q = state.filterQuery.trim().toLowerCase();
     if (q) {
-      // Flat filter over loaded tree + paletteFiles cache
-      const candidates = new Map();
+      loadIndex();
+      const seen = new Map();
       Object.values(state.treeNodes).forEach((n) => {
-        if (!n.isDirectory) candidates.set(n.path, n);
+        if (!n.isDirectory) seen.set(n.path, n);
       });
-      for (let i = 0; i < state.paletteFiles.length; i++) {
-        const f = state.paletteFiles[i];
-        if (!candidates.has(f.path)) {
-          candidates.set(f.path, { name: f.name, path: f.path, relativePath: f.relativePath || f.name, isDirectory: false });
+      for (let i = 0; i < state.indexFiles.length; i++) {
+        const f = state.indexFiles[i];
+        if (!seen.has(f.path)) {
+          seen.set(f.path, { name: f.name, path: f.path, relativePath: f.relativePath || f.name });
         }
       }
-      const matched = Array.from(candidates.values()).filter((n) =>
-        (n.relativePath || n.name).toLowerCase().includes(q)
-      );
+      const matched = [];
+      seen.forEach((n) => {
+        if ((n.relativePath || n.name).toLowerCase().includes(q)) matched.push(n);
+      });
       if (!matched.length) {
         dom.fileTree.innerHTML = '<div class="tree-empty"><span>No files match "' + escapeHtml(state.filterQuery.trim()) + '".</span></div>';
         return;
       }
-      const iconFile = window.OptimizeIcons.iconSvg('fileLines');
+      const icon = window.LatticeIcons.iconSvg('fileLines');
       dom.fileTree.innerHTML = matched.slice(0, 200).map((n) => {
         const sel = state.openFile && state.openFile.path === n.path ? ' selected' : '';
-        return '<div class="tree-row' + sel + '" style="padding-left:12px" data-path="' + escapeHtml(n.path) + '">' +
-          '<span class="tree-file-icon">' + iconFile + '</span>' +
+        return '<div class="tree-row' + sel + '" style="padding-left:8px" data-path="' + escapeHtml(n.path) + '">' +
+          '<span class="tree-file-icon">' + icon + '</span>' +
           '<span class="tree-name" title="' + escapeHtml(n.relativePath) + '">' + escapeHtml(n.relativePath) + '</span>' +
         '</div>';
       }).join('');
@@ -883,33 +943,29 @@
     }
 
     const rows = [];
-    const iconChevron = window.OptimizeIcons.iconSvg('chevron');
-    const iconFile = window.OptimizeIcons.iconSvg('fileLines');
+    const chevron = window.LatticeIcons.iconSvg('chevron');
+    const fileIcon = window.LatticeIcons.iconSvg('fileLines');
 
     function walk(paths, depth) {
       for (let i = 0; i < paths.length; i++) {
         const node = state.treeNodes[paths[i]];
         if (!node) continue;
-        const padLeft = 10 + depth * 14;
-        const isSelected =
-          (state.openFile && state.openFile.path === node.path) ||
-          state.selectedTreePath === node.path;
-        const cls = 'tree-row' + (node.isDirectory ? ' is-dir' : '') + (isSelected ? ' selected' : '');
+        const pad = 6 + depth * 13;
+        const selected = (state.openFile && state.openFile.path === node.path) || state.selectedPath === node.path;
+        const cls = 'tree-row' + (node.isDirectory ? ' is-dir' : '') + (selected ? ' selected' : '');
 
         if (node.isDirectory) {
           rows.push(
-            '<div class="' + cls + '" style="padding-left:' + padLeft + 'px" data-path="' + escapeHtml(node.path) + '" data-dir="1">' +
-              '<span class="tree-chevron' + (node.expanded ? ' expanded' : '') + '">' + iconChevron + '</span>' +
+            '<div class="' + cls + '" style="padding-left:' + pad + 'px" data-path="' + escapeHtml(node.path) + '" data-dir="1">' +
+              '<span class="tree-chevron' + (node.expanded ? ' expanded' : '') + '">' + chevron + '</span>' +
               '<span class="tree-name">' + escapeHtml(node.name) + '</span>' +
             '</div>'
           );
-          if (node.expanded && node.children.length) {
-            walk(node.children, depth + 1);
-          }
+          if (node.expanded && node.children.length) walk(node.children, depth + 1);
         } else {
           rows.push(
-            '<div class="' + cls + '" style="padding-left:' + (padLeft + 4) + 'px" data-path="' + escapeHtml(node.path) + '">' +
-              '<span class="tree-file-icon">' + iconFile + '</span>' +
+            '<div class="' + cls + '" style="padding-left:' + (pad + 14) + 'px" data-path="' + escapeHtml(node.path) + '">' +
+              '<span class="tree-file-icon">' + fileIcon + '</span>' +
               '<span class="tree-name">' + escapeHtml(node.name) + '</span>' +
             '</div>'
           );
@@ -918,23 +974,21 @@
     }
 
     walk(state.rootChildren, 0);
-    if (!rows.length) {
-      dom.fileTree.innerHTML = '<div class="tree-empty"><span>Empty folder</span></div>';
-      return;
-    }
-    dom.fileTree.innerHTML = rows.join('');
+    dom.fileTree.innerHTML = rows.length
+      ? rows.join('')
+      : '<div class="tree-empty"><span>Empty folder</span></div>';
   }
 
-  function handleTreeRowActivate(path) {
+  function activateTreeRow(path) {
     const node = state.treeNodes[path];
-    state.selectedTreePath = path;
+    state.selectedPath = path;
     if (node && node.isDirectory) {
       if (node.expanded) {
         node.expanded = false;
-        renderFileTree();
+        renderTree();
       } else if (node.loaded) {
         node.expanded = true;
-        renderFileTree();
+        renderTree();
       } else {
         sendToSwift('listTree', { path: node.path, depth: 1 });
       }
@@ -943,27 +997,9 @@
     }
   }
 
-  function handleFsMutation(type, data) {
-    if (type === 'pathTrashed' && state.openFile && state.openFile.path === data.path) {
-      closeEditorPane();
-    }
-    if (type === 'pathRenamed' && state.openFile && state.openFile.path === data.oldPath) {
-      state.openFile.path = data.newPath;
-      state.openFile.relativePath = data.relativePath || basename(data.newPath);
-      state.openFile.name = basename(data.newPath);
-      renderEditorHeader();
-    }
-    refreshTreeRoot();
-    refreshPaletteFilesIndex();
-    if (type === 'fileCreated' && data.path) {
-      openFilePath(data.path);
-    }
-  }
-
-  function refreshTreeRoot() {
+  function refreshTree() {
     if (!state.folderPath) return;
     sendToSwift('listTree', { path: state.folderPath, depth: 1 });
-    // Also refresh any currently expanded directories
     Object.values(state.treeNodes).forEach((n) => {
       if (n.isDirectory && n.expanded) {
         sendToSwift('listTree', { path: n.path, depth: 1 });
@@ -971,20 +1007,34 @@
     });
   }
 
+  function handleFsMutation(type, data) {
+    if (type === 'pathTrashed' && state.openFile && state.openFile.path === data.path) {
+      closeFile();
+    }
+    if (type === 'pathRenamed' && state.openFile && state.openFile.path === data.oldPath) {
+      state.openFile.path = data.newPath;
+      state.openFile.relativePath = data.relativePath || basename(data.newPath);
+      state.openFile.name = basename(data.newPath);
+      renderEditor();
+    }
+    refreshTree();
+    state.indexLoaded = false;
+    if (type === 'fileCreated' && data.path) openFilePath(data.path);
+  }
+
   // ---------------------------------------------------------------------------
-  // 7. Split File Viewer / Editor
+  // 7. Editor
   // ---------------------------------------------------------------------------
-  function openFilePath(path, scrollToLine) {
+  function openFilePath(path, line) {
     if (!path) return;
     sendToSwift('readFile', { path }, (msg) => {
-      if (msg.ok && scrollToLine) {
-        setTimeout(() => scrollEditorToLine(scrollToLine), 30);
+      if (msg.ok && line) {
+        setTimeout(() => scrollToLine(line), 30);
       }
     });
   }
 
   function handleFileContent(data) {
-    const isMd = /\.(md|markdown)$/i.test(data.name || data.path || '');
     state.openFile = {
       path: data.path,
       relativePath: data.relativePath || data.name || basename(data.path),
@@ -993,546 +1043,552 @@
       savedContent: data.content || '',
       isBinary: Boolean(data.isBinary),
       truncated: Boolean(data.truncated),
-      isMarkdown: isMd,
+      isMarkdown: /\.(md|markdown)$/i.test(data.name || data.path || ''),
       previewMd: false
     };
-    state.editorVisible = true;
-    renderEditorPane();
-    renderFileTree();
-    updateContextPill();
+    state.selectedPath = data.path;
+    gutterLines = -1;
+    renderEditor();
+    renderTree();
+    if (!state.openFile.isBinary) {
+      dom.editorTextarea.focus();
+    }
   }
 
-  function renderEditorHeader() {
-    if (!state.openFile) return;
-    const dirty = !state.openFile.isBinary && state.openFile.content !== state.openFile.savedContent;
-    dom.editorDirtyDot.classList.toggle('hidden', !dirty);
-    dom.editorFilePath.textContent = state.openFile.relativePath;
-    dom.btnMdPreview.classList.toggle('hidden', !state.openFile.isMarkdown);
-    dom.btnMdPreview.classList.toggle('active', Boolean(state.openFile.previewMd));
-  }
-
-  function renderEditorPane() {
-    if (!state.openFile || !state.editorVisible) {
-      dom.editorPane.classList.add('hidden');
-      dom.btnToggleEditorSplit.classList.toggle('hidden', !state.openFile);
-      dom.btnToggleEditorSplit.classList.remove('active');
-      return;
-    }
-
-    dom.editorPane.classList.remove('hidden');
-    dom.btnToggleEditorSplit.classList.remove('hidden');
-    dom.btnToggleEditorSplit.classList.add('active');
-    renderEditorHeader();
-
-    if (state.openFile.isBinary) {
-      dom.editorGutter.classList.add('hidden');
-      dom.editorTextarea.classList.add('hidden');
-      dom.editorPreview.classList.remove('hidden');
-      dom.editorPreview.innerHTML =
-        '<p style="color:var(--muted)">Binary file (' + escapeHtml(String(state.openFile.size || '')) + ' bytes) cannot be edited inline.</p>';
-      return;
-    }
-
-    if (state.openFile.previewMd) {
-      dom.editorGutter.classList.add('hidden');
-      dom.editorTextarea.classList.add('hidden');
-      dom.editorPreview.classList.remove('hidden');
-      dom.editorPreview.innerHTML = renderMarkdown(state.openFile.content);
+  function updateEmptyState() {
+    if (state.folderPath) {
+      dom.emptyTitle.textContent = 'No file open';
+      dom.emptySub.textContent = 'Pick a file in the sidebar · ⌘K quick open';
+      dom.btnEmptyOpen.classList.add('hidden');
     } else {
-      dom.editorPreview.classList.add('hidden');
-      dom.editorGutter.classList.remove('hidden');
-      dom.editorTextarea.classList.remove('hidden');
-      dom.editorTextarea.readOnly = Boolean(state.openFile.truncated);
-      if (dom.editorTextarea.value !== state.openFile.content) {
-        dom.editorTextarea.value = state.openFile.content;
-      }
-      updateEditorGutter();
+      dom.emptyTitle.textContent = 'Open a folder to start';
+      dom.emptySub.textContent = '⌘O open folder · ⌘K quick open';
+      dom.btnEmptyOpen.classList.remove('hidden');
     }
   }
 
-  function updateEditorGutter() {
-    const val = dom.editorTextarea.value || '';
-    const count = val.split('\n').length;
+  function renderEditor() {
+    const f = state.openFile;
+    dom.btnAsk.classList.toggle('hidden', !state.settings.aiEnabled || !f || f.isBinary);
+
+    if (!f) {
+      dom.editorBody.classList.add('hidden');
+      dom.emptyState.classList.remove('hidden');
+      dom.editorPath.textContent = state.folderPath ? '' : '';
+      dom.editorDirty.classList.add('hidden');
+      dom.btnPreview.classList.add('hidden');
+      dom.btnSave.classList.add('hidden');
+      dom.btnCloseFile.classList.add('hidden');
+      updateEmptyState();
+      return;
+    }
+
+    dom.emptyState.classList.add('hidden');
+    dom.editorBody.classList.remove('hidden');
+    dom.btnSave.classList.remove('hidden');
+    dom.btnCloseFile.classList.remove('hidden');
+    dom.btnPreview.classList.toggle('hidden', !f.isMarkdown);
+    dom.btnPreview.classList.toggle('active', Boolean(f.previewMd));
+    dom.editorPath.textContent = f.relativePath;
+    const dirty = !f.isBinary && f.content !== f.savedContent;
+    dom.editorDirty.classList.toggle('hidden', !dirty);
+
+    if (f.isBinary) {
+      dom.editorGutter.classList.add('hidden');
+      dom.editorTextarea.classList.add('hidden');
+      dom.editorPreview.classList.remove('hidden');
+      dom.editorPreview.innerHTML = '<p style="color:var(--muted)">Binary file — cannot be edited here.</p>';
+      return;
+    }
+
+    if (f.previewMd) {
+      dom.editorGutter.classList.add('hidden');
+      dom.editorTextarea.classList.add('hidden');
+      dom.editorPreview.classList.remove('hidden');
+      dom.editorPreview.innerHTML = renderMarkdown(f.content);
+      return;
+    }
+
+    dom.editorPreview.classList.add('hidden');
+    dom.editorGutter.classList.remove('hidden');
+    dom.editorTextarea.classList.remove('hidden');
+    dom.editorTextarea.readOnly = Boolean(f.truncated);
+    if (dom.editorTextarea.value !== f.content) {
+      dom.editorTextarea.value = f.content;
+      gutterLines = -1;
+    }
+    updateGutter();
+  }
+
+  function updateGutter() {
+    const val = dom.editorTextarea.value;
+    let count = 1;
+    for (let i = 0; i < val.length; i++) {
+      if (val.charCodeAt(i) === 10) count += 1;
+    }
+    if (count === gutterLines) return;
+    gutterLines = count;
     const nums = new Array(count);
     for (let i = 0; i < count; i++) nums[i] = i + 1;
     dom.editorGutter.textContent = nums.join('\n');
     dom.editorGutter.scrollTop = dom.editorTextarea.scrollTop;
   }
 
-  function scrollEditorToLine(lineNum) {
-    if (!dom.editorTextarea || state.openFile?.previewMd) return;
+  function scheduleGutter() {
+    clearTimeout(gutterTimer);
+    gutterTimer = setTimeout(updateGutter, 60);
+  }
+
+  function scrollToLine(line) {
+    if (!dom.editorTextarea || (state.openFile && state.openFile.previewMd)) return;
     const lineHeight = (Number(state.settings.fontSize) || 13) * 1.52;
-    dom.editorTextarea.scrollTop = Math.max(0, (lineNum - 3) * lineHeight);
+    dom.editorTextarea.scrollTop = Math.max(0, (line - 3) * lineHeight);
     dom.editorGutter.scrollTop = dom.editorTextarea.scrollTop;
   }
 
   function saveOpenFile() {
     if (!state.openFile || state.openFile.isBinary) return;
     if (state.openFile.truncated) {
-      showToast('File was truncated (>2MB); saving disabled to prevent data loss', true);
+      showToast('File truncated (>2MB); saving disabled', true);
       return;
     }
-    sendToSwift('writeFile', {
-      path: state.openFile.path,
-      content: state.openFile.content
-    });
+    if (state.openFile.content === state.openFile.savedContent) {
+      showToast('No changes to save');
+      return;
+    }
+    sendToSwift('writeFile', { path: state.openFile.path, content: state.openFile.content });
   }
 
   function handleFileSaved(data) {
     if (state.openFile && state.openFile.path === data.path) {
       state.openFile.savedContent = state.openFile.content;
-      renderEditorHeader();
+      renderEditor();
     }
     showToast('Saved ' + (data.relativePath || basename(data.path)));
   }
 
-  function closeEditorPane() {
-    state.editorVisible = false;
+  function closeFile() {
     state.openFile = null;
-    renderEditorPane();
-    renderFileTree();
-    updateContextPill();
-  }
-
-  function toggleEditorSplit() {
-    if (!state.openFile) return;
-    state.editorVisible = !state.editorVisible;
-    renderEditorPane();
+    gutterLines = -1;
+    dom.editorPreview.innerHTML = '';
+    renderEditor();
+    renderTree();
+    renderAI();
   }
 
   // ---------------------------------------------------------------------------
   // 8. Command Runner & Output Drawer
   // ---------------------------------------------------------------------------
-  function toggleOutputDrawer(forceState) {
-    state.outputOpen = typeof forceState === 'boolean' ? forceState : !state.outputOpen;
-    dom.outputDrawer.classList.toggle('collapsed', !state.outputOpen);
-    dom.btnToggleOutput.classList.toggle('active', state.outputOpen);
-  }
-
-  function updateFooterRunLabel() {
-    const iconName = state.isCommandRunning ? 'stop' : 'play';
-    if (window.OptimizeIcons) {
-      dom.footerRunIcon.innerHTML = window.OptimizeIcons.iconSvg(iconName);
-    }
-    dom.btnFooterRun.classList.toggle('running', state.isCommandRunning);
-    if (state.isCommandRunning) {
-      dom.footerRunLabel.textContent = 'Running…';
-    } else if (state.settings.runCommand) {
-      const cmd = state.settings.runCommand;
-      dom.footerRunLabel.textContent = 'Run · ' + (cmd.length > 26 ? cmd.slice(0, 25) + '…' : cmd);
-    } else {
-      dom.footerRunLabel.textContent = 'Run';
+  function toggleOutput(force) {
+    state.output.open = typeof force === 'boolean' ? force : !state.output.open;
+    dom.outputDrawer.classList.toggle('open', state.output.open);
+    dom.btnOutput.classList.toggle('active', state.output.open);
+    if (state.output.open && !dom.outputCmd.value && state.settings.runCommand) {
+      dom.outputCmd.value = state.settings.runCommand;
     }
   }
 
   function renderOutputStatus() {
-    if (state.isCommandRunning) {
+    const o = state.output;
+    if (o.running) {
       dom.outputStatus.className = 'output-status running';
-      dom.outputStatus.innerHTML = window.OptimizeIcons.iconSvg('stateWorking') + '<span>Running</span>';
-      dom.btnDrawerRun.classList.add('hidden');
-      dom.btnDrawerStop.classList.remove('hidden');
-    } else if (state.lastExitCode !== null) {
-      const ok = state.lastExitCode === 0;
+      dom.outputStatus.innerHTML = window.LatticeIcons.iconSvg('stateWorking') + '<span>Running</span>';
+      dom.btnOutputRun.classList.add('hidden');
+      dom.btnOutputStop.classList.remove('hidden');
+    } else if (o.exitCode !== null) {
+      const ok = o.exitCode === 0;
+      const dur = o.durationMs != null ? ' · ' + o.durationMs + 'ms' : '';
       dom.outputStatus.className = 'output-status ' + (ok ? 'ok' : 'err');
-      const dur = state.lastDurationMs != null ? ' · ' + state.lastDurationMs + 'ms' : '';
-      dom.outputStatus.innerHTML =
-        window.OptimizeIcons.iconSvg(ok ? 'stateDone' : 'stateFailed') +
-        '<span>exit ' + state.lastExitCode + dur + '</span>';
-      dom.btnDrawerRun.classList.remove('hidden');
-      dom.btnDrawerStop.classList.add('hidden');
+      dom.outputStatus.innerHTML = window.LatticeIcons.iconSvg(ok ? 'stateDone' : 'stateFailed') +
+        '<span>exit ' + o.exitCode + dur + '</span>';
+      dom.btnOutputRun.classList.remove('hidden');
+      dom.btnOutputStop.classList.add('hidden');
     } else {
       dom.outputStatus.className = 'output-status hidden';
       dom.outputStatus.innerHTML = '';
-      dom.btnDrawerRun.classList.remove('hidden');
-      dom.btnDrawerStop.classList.add('hidden');
+      dom.btnOutputRun.classList.remove('hidden');
+      dom.btnOutputStop.classList.add('hidden');
     }
-    updateFooterRunLabel();
   }
 
   function renderOutputLog() {
-    if (!state.outputLines.length) {
-      dom.outputLog.innerHTML = '<span class="output-empty">Run a command in the workspace to see stdout and stderr here.</span>';
+    const lines = state.output.lines;
+    if (!lines.length) {
+      dom.outputLog.innerHTML = '<span class="output-empty">Run a command to see its output here.</span>';
       return;
     }
-    const html = state.outputLines.map((item) => {
+    const parts = new Array(lines.length);
+    for (let i = 0; i < lines.length; i++) {
+      const item = lines[i];
       const cls = item.stream === 'stderr'
         ? 'output-line-stderr'
         : (item.stream === 'meta' ? 'output-line-meta' : '');
-      return '<span class="' + cls + '">' + escapeHtml(item.text) + '</span>';
-    }).join('');
-    dom.outputLog.innerHTML = html;
+      parts[i] = cls
+        ? '<span class="' + cls + '">' + escapeHtml(item.text) + '</span>'
+        : escapeHtml(item.text);
+    }
+    dom.outputLog.innerHTML = parts.join('');
     dom.outputLog.scrollTop = dom.outputLog.scrollHeight;
   }
 
-  function runShellCommand(commandText) {
-    const cmd = (commandText != null ? commandText : dom.outputCmdInput.value).trim();
-    if (!cmd) {
-      toggleOutputDrawer(true);
-      dom.outputCmdInput.focus();
-      return;
-    }
-    dom.outputCmdInput.value = cmd;
-    toggleOutputDrawer(true);
-    state.outputLines.push({ stream: 'meta', text: '$ ' + cmd + '\n' });
-    state.lastExitCode = null;
-    state.lastDurationMs = null;
-    renderOutputLog();
-
-    sendToSwift('runCommand', {
-      command: cmd,
-      cwd: state.folderPath || undefined
+  function scheduleOutputRender() {
+    if (outputRaf) return;
+    outputRaf = requestAnimationFrame(() => {
+      outputRaf = 0;
+      renderOutputLog();
     });
   }
 
-  function stopShellCommand() {
-    sendToSwift('stopCommand', state.activeRunId ? { runId: state.activeRunId } : {});
+  function runCommand(text) {
+    const cmd = (text != null ? text : dom.outputCmd.value).trim();
+    if (!cmd) {
+      toggleOutput(true);
+      dom.outputCmd.focus();
+      return;
+    }
+    dom.outputCmd.value = cmd;
+    toggleOutput(true);
+    state.output.lines.push({ stream: 'meta', text: '$ ' + cmd + '\n' });
+    state.output.exitCode = null;
+    state.output.durationMs = null;
+    scheduleOutputRender();
+    sendToSwift('runCommand', { command: cmd, cwd: state.folderPath || undefined });
+  }
+
+  function stopCommand() {
+    sendToSwift('stopCommand', state.output.runId ? { runId: state.output.runId } : {});
   }
 
   function handleCommandStarted(data) {
-    state.isCommandRunning = true;
-    state.activeRunId = data.runId || null;
+    state.output.running = true;
+    state.output.runId = data.runId || null;
     renderOutputStatus();
   }
 
   function handleCommandOutput(data) {
-    if (data.chunk) {
-      state.outputLines.push({
-        stream: data.stream === 'stderr' ? 'stderr' : 'stdout',
-        text: data.chunk
-      });
-      if (state.outputLines.length > 2000) {
-        state.outputLines = state.outputLines.slice(-1500);
-      }
-      renderOutputLog();
+    if (!data.chunk) return;
+    state.output.lines.push({
+      stream: data.stream === 'stderr' ? 'stderr' : 'stdout',
+      text: data.chunk
+    });
+    if (state.output.lines.length > 2000) {
+      state.output.lines = state.output.lines.slice(-1500);
     }
+    scheduleOutputRender();
   }
 
   function handleCommandExit(data) {
-    state.isCommandRunning = false;
-    state.activeRunId = null;
-    state.lastExitCode = data.exitCode;
-    state.lastDurationMs = data.durationMs;
-    if (data.stopped) {
-      state.outputLines.push({ stream: 'meta', text: '\n[stopped]\n' });
-    } else {
-      state.outputLines.push({ stream: 'meta', text: '\n[process exited with code ' + data.exitCode + ']\n' });
-    }
+    state.output.running = false;
+    state.output.runId = null;
+    state.output.exitCode = data.exitCode;
+    state.output.durationMs = data.durationMs;
+    state.output.lines.push({
+      stream: 'meta',
+      text: data.stopped
+        ? '\n[stopped]\n'
+        : '\n[exited with code ' + data.exitCode + ']\n'
+    });
     renderOutputStatus();
-    renderOutputLog();
+    scheduleOutputRender();
   }
 
   function handleCommandStopped() {
-    state.isCommandRunning = false;
+    state.output.running = false;
     renderOutputStatus();
   }
 
   // ---------------------------------------------------------------------------
-  // 9. AI Chat & History
+  // 9. AI Assistant (opt-in)
   // ---------------------------------------------------------------------------
-  function startNewChat() {
-    if (state.isChatStreaming) {
-      sendToSwift('stopChat', state.activeChatId ? { chatId: state.activeChatId } : {});
-    }
-    state.activeChatId = null;
-    state.activeChatTitle = '';
-    state.messages = [];
-    state.isChatStreaming = false;
-    dom.idleDiagnostic.classList.add('hidden');
-    dom.idleDiagnosticActions.classList.add('hidden');
-    dom.idleInput.value = '';
-    dom.composerInput.value = '';
-    autoResizeTextarea(dom.idleInput);
-    autoResizeTextarea(dom.composerInput);
-    renderChatView();
-    setTimeout(() => dom.idleInput.focus(), 20);
-  }
-
-  function updateContextPill() {
-    if (!state.openFile || state.openFile.isBinary) {
-      dom.btnAttachActiveFile.classList.add('hidden');
-      state.attachActiveFile = false;
+  function toggleAI() {
+    if (!state.settings.aiEnabled) {
+      showToast('AI is off — turn it on in Settings');
+      openSettings();
       return;
     }
-    dom.btnAttachActiveFile.classList.remove('hidden');
-    dom.btnAttachActiveFile.classList.toggle('active', state.attachActiveFile);
-    dom.attachFileLabel.textContent = (state.attachActiveFile ? 'Attached: ' : '+ Attach: ') + state.openFile.name;
+    state.ai.open = !state.ai.open;
+    if (!state.ai.open) {
+      state.historyOpen = false;
+      dom.aiHistory.classList.add('hidden');
+    }
+    renderAI();
+    if (state.ai.open) {
+      setTimeout(() => dom.aiInput.focus(), 20);
+    }
   }
 
-  function sendPromptText(rawText) {
+  function renderAI() {
+    const enabled = Boolean(state.settings.aiEnabled);
+    const visible = enabled && state.ai.open;
+    dom.aiPanel.classList.toggle('hidden', !visible);
+    dom.btnAi.classList.toggle('active', visible);
+    if (!enabled) return;
+
+    const hasMessages = state.ai.messages.length > 0;
+    dom.aiTitle.textContent = state.ai.title || 'AI Assistant';
+    dom.aiEmpty.classList.toggle('hidden', hasMessages);
+    dom.aiMessages.classList.toggle('hidden', !hasMessages);
+    dom.aiEmptyHint.textContent = state.settings.model
+      ? state.settings.model
+      : 'No model configured — open Settings (⌘,)';
+    dom.btnAiStop.classList.toggle('hidden', !state.ai.streaming);
+    dom.btnAiSend.classList.toggle('hidden', state.ai.streaming);
+    dom.btnAiSend.disabled = !dom.aiInput.value.trim() || state.ai.streaming;
+
+    const attachable = state.openFile && !state.openFile.isBinary;
+    dom.btnAttachFile.classList.toggle('hidden', !attachable);
+    if (attachable) {
+      dom.btnAttachFile.classList.toggle('active', state.ai.attach);
+      dom.attachLabel.textContent = (state.ai.attach ? 'Attached: ' : '+ Attach: ') + state.openFile.name;
+    } else {
+      state.ai.attach = false;
+    }
+
+    if (hasMessages) renderAIMessages();
+  }
+
+  function renderAIMessages() {
+    const parts = [];
+    for (let i = 0; i < state.ai.messages.length; i++) {
+      const m = state.ai.messages[i];
+      if (m.role === 'user') {
+        parts.push('<div class="msg msg-user"><div class="msg-user-bubble">' + escapeHtml(m.content) + '</div></div>');
+      } else if (m.role === 'error') {
+        parts.push(
+          '<div class="msg msg-error">' +
+            '<div>' + escapeHtml(m.content) + '</div>' +
+            '<div class="msg-error-actions">' +
+              '<button type="button" class="text-btn" data-retry-chat="1">Try again</button>' +
+              '<button type="button" class="text-btn" data-open-settings="1">Settings</button>' +
+            '</div>' +
+          '</div>'
+        );
+      } else {
+        const dot = m.streaming
+          ? '<div class="msg-meta"><span class="msg-streaming-dot"></span><span>Generating…</span></div>'
+          : '';
+        parts.push(
+          '<div class="msg msg-assistant">' +
+            '<div class="md-body">' + renderMarkdown(m.content || '') + '</div>' +
+            dot +
+          '</div>'
+        );
+      }
+    }
+    dom.aiMessages.innerHTML = parts.join('');
+    scrollAIToBottom();
+  }
+
+  function scrollAIToBottom() {
+    if (!dom.aiScroll) return;
+    dom.aiScroll.scrollTop = dom.aiScroll.scrollHeight;
+  }
+
+  function newChat() {
+    if (state.ai.streaming) {
+      sendToSwift('stopChat', state.ai.chatId ? { chatId: state.ai.chatId } : {});
+    }
+    state.ai.chatId = null;
+    state.ai.title = '';
+    state.ai.messages = [];
+    state.ai.streaming = false;
+    dom.aiInput.value = '';
+    autoGrow(dom.aiInput);
+    state.historyOpen = false;
+    dom.aiHistory.classList.add('hidden');
+    renderAI();
+    setTimeout(() => dom.aiInput.focus(), 20);
+  }
+
+  function sendPrompt(rawText) {
+    if (!state.settings.aiEnabled) return;
     const message = String(rawText || '').trim();
-    if (!message || state.isChatStreaming) return;
+    if (!message || state.ai.streaming) return;
+    if (!state.settings.model) {
+      showToast('No model configured — open Settings', true);
+      openSettings();
+      return;
+    }
 
-    state.lastUserMessage = message;
-    dom.idleDiagnostic.classList.add('hidden');
-    dom.idleDiagnosticActions.classList.add('hidden');
-
-    const userMsg = {
-      id: 'local-u-' + Date.now(),
+    state.ai.lastPrompt = message;
+    state.ai.messages.push({
+      id: 'u-' + Date.now(),
       role: 'user',
       content: message,
       timestamp: new Date().toISOString()
-    };
-    const assistantMsg = {
-      id: 'local-a-' + Date.now(),
+    });
+    state.ai.messages.push({
+      id: 'a-' + Date.now(),
       role: 'assistant',
       content: '',
       timestamp: new Date().toISOString(),
       streaming: true
-    };
-    state.messages.push(userMsg, assistantMsg);
-    state.isChatStreaming = true;
+    });
+    state.ai.streaming = true;
 
-    dom.idleInput.value = '';
-    dom.composerInput.value = '';
-    autoResizeTextarea(dom.composerInput);
-    renderChatView();
-    scrollChatToBottom();
+    dom.aiInput.value = '';
+    autoGrow(dom.aiInput);
+    renderAI();
 
     const payload = {
       message,
       model: state.settings.model || undefined,
       workspacePath: state.folderPath || undefined
     };
-    if (state.activeChatId) {
-      payload.chatId = state.activeChatId;
-    }
-    if (state.attachActiveFile && state.openFile && !state.openFile.isBinary) {
+    if (state.ai.chatId) payload.chatId = state.ai.chatId;
+    if (state.ai.attach && state.openFile && !state.openFile.isBinary) {
       payload.contextFiles = [{
         path: state.openFile.path,
         relativePath: state.openFile.relativePath,
         content: state.openFile.content
       }];
     }
-
     sendToSwift('sendChat', payload);
   }
 
   function handleChatStarted(data) {
-    if (data.chatId) state.activeChatId = data.chatId;
-    if (data.title) state.activeChatTitle = data.title;
-    dom.chatPaneTitle.textContent = state.activeChatTitle || '';
+    if (data.chatId) state.ai.chatId = data.chatId;
+    if (data.title) state.ai.title = data.title;
+    renderAI();
   }
 
   function handleChatDelta(data) {
-    if (!state.messages.length) return;
-    const last = state.messages[state.messages.length - 1];
-    if (last.role === 'assistant') {
-      last.content += data.delta || '';
-      last.streaming = true;
-      updateLastAssistantDom(last);
-      scrollChatToBottom(true);
-    }
+    const messages = state.ai.messages;
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== 'assistant') return;
+    last.content += data.delta || '';
+    last.streaming = true;
+    if (aiRaf) return;
+    aiRaf = requestAnimationFrame(() => {
+      aiRaf = 0;
+      const nodes = dom.aiMessages.querySelectorAll('.msg-assistant .md-body');
+      const el = nodes.length ? nodes[nodes.length - 1] : null;
+      if (el) {
+        el.innerHTML = renderMarkdown(last.content);
+        scrollAIToBottom();
+      } else {
+        renderAIMessages();
+      }
+    });
   }
 
   function handleChatDone(data) {
-    state.isChatStreaming = false;
-    if (data.chatId) state.activeChatId = data.chatId;
-    if (data.title) state.activeChatTitle = data.title;
-
-    const last = state.messages[state.messages.length - 1];
+    state.ai.streaming = false;
+    if (data.chatId) state.ai.chatId = data.chatId;
+    if (data.title) state.ai.title = data.title;
+    const last = state.ai.messages[state.ai.messages.length - 1];
     if (last && last.role === 'assistant') {
       if (typeof data.content === 'string' && data.content.length >= last.content.length) {
         last.content = data.content;
       }
       last.streaming = false;
     }
-    renderChatView();
+    renderAI();
     sendToSwift('listChats', {});
   }
 
   function handleChatError(data, envelopeError) {
-    state.isChatStreaming = false;
-    const errText = (data && data.error) || envelopeError || 'Request failed';
-    if (data && data.chatId) state.activeChatId = data.chatId;
-
-    // Remove empty streaming placeholder if nothing streamed yet
-    const last = state.messages[state.messages.length - 1];
+    state.ai.streaming = false;
+    const text = (data && data.error) || envelopeError || 'Request failed';
+    if (data && data.chatId) state.ai.chatId = data.chatId;
+    const last = state.ai.messages[state.ai.messages.length - 1];
     if (last && last.role === 'assistant' && !last.content) {
-      state.messages.pop();
+      state.ai.messages.pop();
     }
-
-    // If only 1 user message existed and failed immediately, show gx-style inline error or error card
-    state.messages.push({
-      id: 'err-' + Date.now(),
-      role: 'error',
-      content: errText
-    });
-    renderChatView();
-    scrollChatToBottom();
+    state.ai.messages.push({ id: 'err-' + Date.now(), role: 'error', content: text });
+    renderAI();
   }
 
   function handleChatStopped() {
-    state.isChatStreaming = false;
-    const last = state.messages[state.messages.length - 1];
-    if (last && last.role === 'assistant') {
-      last.streaming = false;
-    }
-    renderChatView();
-  }
-
-  function updateLastAssistantDom(msg) {
-    const nodes = dom.chatMessages.querySelectorAll('.msg-assistant');
-    const el = nodes.length ? nodes[nodes.length - 1] : null;
-    if (!el) {
-      renderChatView();
-      return;
-    }
-    const body = el.querySelector('.md-body');
-    if (body) {
-      body.innerHTML = renderMarkdown(msg.content);
-    }
-  }
-
-  function scrollChatToBottom(onlyIfNearBottom) {
-    if (!dom.chatScroll) return;
-    if (onlyIfNearBottom) {
-      const dist = dom.chatScroll.scrollHeight - dom.chatScroll.scrollTop - dom.chatScroll.clientHeight;
-      if (dist > 140) return;
-    }
-    dom.chatScroll.scrollTop = dom.chatScroll.scrollHeight;
-  }
-
-  function renderChatView() {
-    const hasMessages = state.messages.length > 0;
-    dom.chatIdle.classList.toggle('hidden', hasMessages);
-    dom.chatMessages.classList.toggle('hidden', !hasMessages);
-    dom.composerDock.classList.toggle('hidden', !hasMessages);
-    dom.chatPaneTitle.textContent = hasMessages ? (state.activeChatTitle || 'Conversation') : '';
-
-    dom.btnStopChat.classList.toggle('hidden', !state.isChatStreaming);
-    dom.btnSendChat.classList.toggle('hidden', state.isChatStreaming);
-    dom.btnSendChat.disabled = !dom.composerInput.value.trim();
-
-    if (!hasMessages) return;
-
-    const parts = [];
-    for (let i = 0; i < state.messages.length; i++) {
-      const m = state.messages[i];
-      if (m.role === 'user') {
-        parts.push(
-          '<div class="msg msg-user">' +
-            '<div class="msg-user-bubble">' + escapeHtml(m.content) + '</div>' +
-          '</div>'
-        );
-      } else if (m.role === 'error') {
-        parts.push(
-          '<div class="msg msg-error">' +
-            '<div>' + escapeHtml(m.content) + '</div>' +
-            '<div class="msg-error-actions">' +
-              '<button type="button" class="chat-idle-action" data-retry-chat="1">Try again</button>' +
-              '<button type="button" class="chat-idle-action" data-open-settings="1">Open Settings</button>' +
-            '</div>' +
-          '</div>'
-        );
-      } else {
-        const dot = m.streaming ? '<span class="msg-streaming-dot"></span>' : '';
-        parts.push(
-          '<div class="msg msg-assistant">' +
-            '<div class="md-body">' + renderMarkdown(m.content || '') + '</div>' +
-            (dot ? '<div class="msg-meta">' + dot + '<span>Generating…</span></div>' : '') +
-          '</div>'
-        );
-      }
-    }
-
-    dom.chatMessages.innerHTML = parts.join('');
-    updateContextPill();
+    state.ai.streaming = false;
+    const last = state.ai.messages[state.ai.messages.length - 1];
+    if (last && last.role === 'assistant') last.streaming = false;
+    renderAI();
   }
 
   function handleChatsList(data) {
     state.chats = Array.isArray(data.chats) ? data.chats : [];
-    if (state.historyOpen) renderHistoryList();
+    if (state.historyOpen) renderHistory();
     if (state.paletteOpen) renderPalette();
   }
 
   function handleChatLoaded(data) {
-    state.activeChatId = data.id;
-    state.activeChatTitle = data.title || 'Conversation';
-    state.isChatStreaming = false;
-    state.messages = Array.isArray(data.messages) ? data.messages.map((m) => ({
-      id: m.id,
-      role: m.role,
-      content: m.content,
-      timestamp: m.timestamp
-    })) : [];
-    renderChatView();
-    scrollChatToBottom();
-    closePopovers();
+    state.ai.chatId = data.id;
+    state.ai.title = data.title || 'Conversation';
+    state.ai.streaming = false;
+    state.ai.messages = Array.isArray(data.messages)
+      ? data.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, timestamp: m.timestamp }))
+      : [];
+    state.historyOpen = false;
+    dom.aiHistory.classList.add('hidden');
+    state.ai.open = true;
+    renderAI();
+    scrollAIToBottom();
   }
 
   function handleChatDeleted(data) {
     state.chats = state.chats.filter((c) => c.id !== data.chatId);
-    if (state.activeChatId === data.chatId) {
-      startNewChat();
-    }
-    if (state.historyOpen) renderHistoryList();
+    if (state.ai.chatId === data.chatId) newChat();
+    if (state.historyOpen) renderHistory();
   }
 
-  function renderHistoryList() {
+  function toggleHistory() {
+    state.historyOpen = !state.historyOpen;
+    dom.aiHistory.classList.toggle('hidden', !state.historyOpen);
+    if (state.historyOpen) {
+      renderHistory();
+      sendToSwift('listChats', {});
+    }
+  }
+
+  function renderHistory() {
     if (!state.chats.length) {
-      dom.historyList.innerHTML = '<div style="padding:14px 12px;color:var(--muted);font-size:12px;">No saved conversations yet.</div>';
+      dom.aiHistoryList.innerHTML = '<div class="tree-empty"><span>No saved conversations.</span></div>';
       return;
     }
-    const trashSvg = window.OptimizeIcons.iconSvg('trash');
-    dom.historyList.innerHTML = state.chats.map((c) => {
-      const active = c.id === state.activeChatId ? ' active' : '';
-      const sub = [c.model, formatRelativeTime(c.updatedAt)].filter(Boolean).join(' · ');
-      return '<div class="popover-item' + active + '" data-load-chat="' + escapeHtml(c.id) + '">' +
-        '<div class="popover-item-main">' +
-          '<div class="popover-item-title">' + escapeHtml(c.title || 'Untitled chat') + '</div>' +
-          '<div class="popover-item-sub">' + escapeHtml(sub) + '</div>' +
-        '</div>' +
-        '<button type="button" class="popover-item-delete" data-delete-chat="' + escapeHtml(c.id) + '" title="Delete chat">' + trashSvg + '</button>' +
+    const trash = window.LatticeIcons.iconSvg('trash');
+    dom.aiHistoryList.innerHTML = state.chats.map((c) => {
+      const active = c.id === state.ai.chatId ? ' active' : '';
+      const sub = [c.model, relativeTime(c.updatedAt)].filter(Boolean).join(' · ');
+      return '<div class="history-item' + active + '">' +
+        '<button type="button" class="history-item-main" data-load-chat="' + escapeHtml(c.id) + '">' +
+          '<div class="history-item-title">' + escapeHtml(c.title || 'Untitled') + '</div>' +
+          '<div class="history-item-sub">' + escapeHtml(sub) + '</div>' +
+        '</button>' +
+        '<button type="button" class="history-item-delete" data-delete-chat="' + escapeHtml(c.id) + '" title="Delete">' + trash + '</button>' +
       '</div>';
     }).join('');
   }
 
   // ---------------------------------------------------------------------------
-  // 10. Popovers (History & Folder Switcher) & Context Menu & Dialog
+  // 10. Popovers, Context Menu & Dialogs
   // ---------------------------------------------------------------------------
-  function closePopovers() {
-    state.historyOpen = false;
-    state.foldersPopoverOpen = false;
-    dom.popoverHistory.classList.add('hidden');
+  function closeFoldersPopover() {
+    state.foldersOpen = false;
     dom.popoverFolders.classList.add('hidden');
-    dom.btnHistory.classList.remove('active');
-    dom.btnFolderSwitcher.classList.remove('active');
-    dom.fileContextMenu.classList.add('hidden');
-  }
-
-  function toggleHistoryPopover() {
-    const next = !state.historyOpen;
-    closePopovers();
-    if (next) {
-      state.historyOpen = true;
-      dom.btnHistory.classList.add('active');
-      dom.popoverHistory.classList.remove('hidden');
-      renderHistoryList();
-      sendToSwift('listChats', {});
-    }
+    dom.btnFolder.classList.remove('active');
+    dom.fileMenu.classList.add('hidden');
   }
 
   function toggleFoldersPopover() {
-    const next = !state.foldersPopoverOpen;
-    closePopovers();
+    const next = !state.foldersOpen;
+    closeFoldersPopover();
     if (next) {
-      state.foldersPopoverOpen = true;
-      dom.btnFolderSwitcher.classList.add('active');
+      state.foldersOpen = true;
+      dom.btnFolder.classList.add('active');
       dom.popoverFolders.classList.remove('hidden');
-      renderFoldersPopover();
+      renderFolders();
     }
   }
 
-  function renderFoldersPopover() {
+  function renderFolders() {
     const folders = [];
     if (state.folderPath) folders.push(state.folderPath);
     for (let i = 0; i < state.recentFolders.length; i++) {
-      if (folders.indexOf(state.recentFolders[i]) === -1) {
-        folders.push(state.recentFolders[i]);
-      }
+      if (folders.indexOf(state.recentFolders[i]) === -1) folders.push(state.recentFolders[i]);
     }
     if (!folders.length) {
-      dom.folderList.innerHTML = '<div style="padding:12px;color:var(--muted);font-size:12px;">No recent folders.</div>';
+      dom.folderList.innerHTML = '<div class="tree-empty"><span>No recent folders.</span></div>';
       return;
     }
     dom.folderList.innerHTML = folders.map((f) => {
@@ -1546,19 +1602,19 @@
     }).join('');
   }
 
-  function openDialog({ title, label, value, message, confirmLabel, showInput, onConfirm }) {
-    closePopovers();
+  function openDialog(config) {
+    closeFoldersPopover();
     state.dialogOpen = true;
-    state.dialogConfirmCb = onConfirm;
-    dom.dialogTitle.textContent = title;
-    dom.dialogLabel.textContent = label || '';
-    dom.dialogInput.value = value || '';
-    dom.dialogInput.parentElement.classList.toggle('hidden', showInput === false);
-    dom.dialogMessage.textContent = message || '';
-    dom.dialogMessage.classList.toggle('hidden', !message);
-    dom.btnDialogConfirm.textContent = confirmLabel || 'Confirm';
+    state.dialogConfirmCb = config.onConfirm || null;
+    dom.dialogTitle.textContent = config.title || '';
+    dom.dialogLabel.textContent = config.label || '';
+    dom.dialogInput.value = config.value || '';
+    dom.dialogField.classList.toggle('hidden', config.showInput === false);
+    dom.dialogMessage.textContent = config.message || '';
+    dom.dialogMessage.classList.toggle('hidden', !config.message);
+    dom.btnDialogConfirm.textContent = config.confirmLabel || 'Confirm';
     dom.backdropDialog.classList.remove('hidden');
-    if (showInput !== false) {
+    if (config.showInput !== false) {
       setTimeout(() => {
         dom.dialogInput.focus();
         dom.dialogInput.select();
@@ -1580,7 +1636,7 @@
     }
     openDialog({
       title: 'New File',
-      label: 'File name (relative to ' + basename(base) + ')',
+      label: 'File name in ' + basename(base),
       value: 'untitled.txt',
       confirmLabel: 'Create',
       onConfirm: (val) => {
@@ -1599,7 +1655,7 @@
     }
     openDialog({
       title: 'New Folder',
-      label: 'Folder name (relative to ' + basename(base) + ')',
+      label: 'Folder name in ' + basename(base),
       value: 'new-folder',
       confirmLabel: 'Create',
       onConfirm: (val) => {
@@ -1610,8 +1666,8 @@
     });
   }
 
-  function showTreeContextMenu(x, y, path, isDir) {
-    closePopovers();
+  function showTreeMenu(x, y, path, isDir) {
+    closeFoldersPopover();
     const targetDir = isDir ? path : dirname(path);
     const items = [
       { label: 'New File…', action: () => promptNewFile(targetDir) },
@@ -1631,8 +1687,8 @@
           }
         })
       },
-      { label: 'Copy Relative Path', action: () => copyText(state.treeNodes[path]?.relativePath || basename(path), 'Copied relative path') },
-      { label: 'Copy Full Path', action: () => copyText(path, 'Copied path') },
+      { label: 'Copy Relative Path', action: () => copyText(state.treeNodes[path] ? state.treeNodes[path].relativePath : basename(path), 'Copied relative path') },
+      { label: 'Copy Path', action: () => copyText(path, 'Copied path') },
       { sep: true },
       {
         label: 'Move to Trash',
@@ -1647,61 +1703,57 @@
       }
     ];
 
-    dom.fileContextMenu.innerHTML = items.map((it, idx) => {
+    dom.fileMenu.innerHTML = items.map((it, idx) => {
       if (it.sep) return '<div class="context-menu-sep"></div>';
-      return '<button type="button" class="context-menu-item' + (it.danger ? ' danger' : '') + '" data-ctx-idx="' + idx + '">' +
-        '<span>' + escapeHtml(it.label) + '</span>' +
+      return '<button type="button" class="context-menu-item' + (it.danger ? ' danger' : '') + '" data-ctx="' + idx + '">' +
+        escapeHtml(it.label) +
       '</button>';
     }).join('');
 
-    dom.fileContextMenu._actions = items;
-    const menuW = 185;
-    const menuH = 220;
-    dom.fileContextMenu.style.left = Math.min(x, window.innerWidth - menuW) + 'px';
-    dom.fileContextMenu.style.top = Math.min(y, window.innerHeight - menuH) + 'px';
-    dom.fileContextMenu.classList.remove('hidden');
+    dom.fileMenu._actions = items;
+    dom.fileMenu.style.left = Math.min(x, window.innerWidth - 200) + 'px';
+    dom.fileMenu.style.top = Math.min(y, window.innerHeight - 230) + 'px';
+    dom.fileMenu.classList.remove('hidden');
   }
 
   // ---------------------------------------------------------------------------
   // 11. Command Palette (⌘K / ⌘P)
   // ---------------------------------------------------------------------------
-  function getPaletteCommands() {
-    return [
-      { id: 'cmd-open-folder', section: 'Commands', icon: 'files', title: 'Open Folder…', kbd: '⌘O', run: () => sendToSwift('openFolder', {}) },
-      { id: 'cmd-new-chat', section: 'Commands', icon: 'newChat', title: 'New Chat', kbd: '⌘N', run: startNewChat },
-      { id: 'cmd-toggle-files', section: 'Commands', icon: 'files', title: 'Toggle Files Sidebar', kbd: '⌘⇧O', run: () => toggleSidebar() },
-      { id: 'cmd-toggle-output', section: 'Commands', icon: 'terminal', title: 'Toggle Output Drawer', kbd: '⌘J', run: () => toggleOutputDrawer() },
-      { id: 'cmd-run', section: 'Commands', icon: 'play', title: 'Run Command', kbd: '⌘R', run: () => runShellCommand(state.settings.runCommand || dom.outputCmdInput.value) },
-      { id: 'cmd-settings', section: 'Commands', icon: 'settings', title: 'Open Settings', kbd: '⌘,', run: openSettingsModal },
-      { id: 'cmd-history', section: 'Commands', icon: 'clock', title: 'Conversation History', kbd: '⌘⇧H', run: toggleHistoryPopover },
+  function paletteCommands() {
+    const commands = [
+      { section: 'Commands', icon: 'files', title: 'Open Folder…', kbd: '⌘O', run: () => sendToSwift('openFolder', {}) },
+      { section: 'Commands', icon: 'filePlus', title: 'New File…', kbd: '⌘N', run: () => promptNewFile(state.folderPath) },
+      { section: 'Commands', icon: 'files', title: state.sidebarOpen ? 'Hide Files Sidebar' : 'Show Files Sidebar', kbd: '⌘⇧O', run: () => toggleSidebar() },
+      { section: 'Commands', icon: 'terminal', title: state.output.open ? 'Hide Output' : 'Show Output', kbd: '⌘J', run: () => toggleOutput() },
+      { section: 'Commands', icon: 'play', title: 'Run Command', kbd: '⌘R', run: () => runCommand(state.settings.runCommand || dom.outputCmd.value) },
+      { section: 'Commands', icon: 'settings', title: 'Settings…', kbd: '⌘,', run: openSettings },
       {
-        id: 'cmd-theme',
         section: 'Commands',
         icon: state.settings.theme === 'dark' ? 'sun' : 'moon',
         title: state.settings.theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme',
         kbd: '',
         run: () => {
-          const nextTheme = state.settings.theme === 'dark' ? 'light' : 'dark';
-          state.settings.theme = nextTheme;
-          applyThemeAndFont(state.settings);
-          sendToSwift('saveSettings', { theme: nextTheme });
+          state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+          applyTheme();
+          sendToSwift('saveSettings', { theme: state.settings.theme });
         }
-      },
-      { id: 'cmd-new-file', section: 'Commands', icon: 'filePlus', title: 'New File…', kbd: '', run: () => promptNewFile(state.folderPath) }
+      }
     ];
+    if (state.settings.aiEnabled) {
+      commands.splice(5, 0, { section: 'Commands', icon: 'ai', title: state.ai.open ? 'Hide AI Assistant' : 'Show AI Assistant', kbd: '⌘L', run: toggleAI });
+    }
+    return commands;
   }
 
   function openPalette() {
-    closePopovers();
-    closeSettingsModal();
+    closeFoldersPopover();
+    closeSettings();
     state.paletteOpen = true;
     state.paletteIndex = 0;
     dom.paletteInput.value = '';
     dom.backdropPalette.classList.remove('hidden');
-    if (state.folderPath && !state.paletteFiles.length) {
-      refreshPaletteFilesIndex();
-    }
-    sendToSwift('listChats', {});
+    loadIndex();
+    if (state.settings.aiEnabled) sendToSwift('listChats', {});
     renderPalette();
     setTimeout(() => dom.paletteInput.focus(), 10);
   }
@@ -1715,9 +1767,8 @@
     const q = dom.paletteInput.value.trim().toLowerCase();
     const items = [];
 
-    // 1. Files
-    for (let i = 0; i < state.paletteFiles.length; i++) {
-      const f = state.paletteFiles[i];
+    for (let i = 0; i < state.indexFiles.length; i++) {
+      const f = state.indexFiles[i];
       const rel = f.relativePath || f.name;
       if (!q || rel.toLowerCase().includes(q)) {
         items.push({
@@ -1729,42 +1780,39 @@
           run: () => openFilePath(f.path)
         });
       }
-      if (items.length >= 25) break;
+      if (items.length >= 30) break;
     }
 
-    // 2. Chats
-    let chatCount = 0;
-    for (let i = 0; i < state.chats.length; i++) {
-      const c = state.chats[i];
-      const title = c.title || 'Untitled chat';
-      if (!q || title.toLowerCase().includes(q)) {
-        items.push({
-          section: 'Chats',
-          icon: 'chat',
-          title,
-          sub: formatRelativeTime(c.updatedAt),
-          kbd: '',
-          run: () => sendToSwift('loadChat', { chatId: c.id })
-        });
-        chatCount += 1;
-        if (chatCount >= 12) break;
+    if (state.settings.aiEnabled) {
+      let chatCount = 0;
+      for (let i = 0; i < state.chats.length; i++) {
+        const c = state.chats[i];
+        const title = c.title || 'Untitled';
+        if (!q || title.toLowerCase().includes(q)) {
+          items.push({
+            section: 'Chats',
+            icon: 'ai',
+            title,
+            sub: relativeTime(c.updatedAt),
+            kbd: '',
+            run: () => sendToSwift('loadChat', { chatId: c.id })
+          });
+          chatCount += 1;
+          if (chatCount >= 10) break;
+        }
       }
     }
 
-    // 3. Commands
-    const cmds = getPaletteCommands();
+    const cmds = paletteCommands();
     for (let i = 0; i < cmds.length; i++) {
-      const c = cmds[i];
-      if (!q || c.title.toLowerCase().includes(q)) {
-        items.push(c);
-      }
+      if (!q || cmds[i].title.toLowerCase().includes(q)) items.push(cmds[i]);
     }
 
     state.paletteItems = items;
     if (state.paletteIndex >= items.length) state.paletteIndex = 0;
 
     if (!items.length) {
-      dom.paletteResults.innerHTML = '<div style="padding:18px 14px;color:var(--muted);font-size:12.5px;">No matching files, chats, or commands.</div>';
+      dom.paletteResults.innerHTML = '<div class="palette-section">No matches</div>';
       return;
     }
 
@@ -1773,12 +1821,11 @@
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (it.section !== lastSection) {
-        html += '<div class="palette-section-label">' + escapeHtml(it.section) + '</div>';
+        html += '<div class="palette-section">' + escapeHtml(it.section) + '</div>';
         lastSection = it.section;
       }
-      const sel = i === state.paletteIndex ? ' selected' : '';
-      html += '<button type="button" class="palette-item' + sel + '" data-palette-idx="' + i + '">' +
-        '<span class="palette-item-icon">' + window.OptimizeIcons.iconSvg(it.icon) + '</span>' +
+      html += '<button type="button" class="palette-item' + (i === state.paletteIndex ? ' selected' : '') + '" data-idx="' + i + '">' +
+        '<span class="palette-item-icon">' + window.LatticeIcons.iconSvg(it.icon) + '</span>' +
         '<span class="palette-item-text">' +
           '<span class="palette-item-title">' + escapeHtml(it.title) + '</span>' +
           (it.sub ? '<span class="palette-item-sub">' + escapeHtml(it.sub) + '</span>' : '') +
@@ -1788,55 +1835,39 @@
     }
     dom.paletteResults.innerHTML = html;
 
-    const selectedEl = dom.paletteResults.querySelector('.palette-item.selected');
-    if (selectedEl) {
-      selectedEl.scrollIntoView({ block: 'nearest' });
-    }
+    const selected = dom.paletteResults.querySelector('.palette-item.selected');
+    if (selected) selected.scrollIntoView({ block: 'nearest' });
   }
 
-  function executePaletteItem(idx) {
-    const it = state.paletteItems[idx];
-    if (!it) return;
+  function runPaletteItem(idx) {
+    const item = state.paletteItems[idx];
+    if (!item) return;
     closePalette();
-    it.run();
+    item.run();
   }
 
   // ---------------------------------------------------------------------------
-  // 12. Native Menu Actions & Global Keybindings
+  // 12. Native Menu Actions & Keybindings
   // ---------------------------------------------------------------------------
   function handleMenuAction(data) {
     switch (data.action) {
-      case 'openFolder':
-        sendToSwift('openFolder', {});
-        break;
-      case 'newChat':
-        startNewChat();
-        break;
-      case 'openSettings':
-        openSettingsModal();
-        break;
-      case 'toggleFiles':
-        toggleSidebar();
-        break;
-      case 'toggleOutput':
-        toggleOutputDrawer();
-        break;
-      case 'commandPalette':
-        openPalette();
-        break;
-      case 'saveFile':
-        saveOpenFile();
-        break;
+      case 'openFolder': sendToSwift('openFolder', {}); break;
+      case 'newFile': promptNewFile(state.folderPath); break;
+      case 'openSettings': openSettings(); break;
+      case 'toggleFiles': toggleSidebar(); break;
+      case 'toggleOutput': toggleOutput(); break;
+      case 'toggleAI': toggleAI(); break;
+      case 'commandPalette': openPalette(); break;
+      case 'saveFile': saveOpenFile(); break;
       case 'runApp':
-        if (state.isCommandRunning) stopShellCommand();
-        else runShellCommand(state.settings.runCommand || dom.outputCmdInput.value);
+        if (state.output.running) stopCommand();
+        else runCommand(state.settings.runCommand || dom.outputCmd.value);
         break;
-      default:
-        break;
+      default: break;
     }
   }
 
-  function handleGlobalKeyDown(e) {
+  function handleKeyDown(e) {
     const meta = e.metaKey;
     const shift = e.shiftKey;
     const ctrl = e.ctrlKey;
@@ -1845,12 +1876,11 @@
     if (e.key === 'Escape') {
       if (state.dialogOpen) { closeDialog(); e.preventDefault(); return; }
       if (state.paletteOpen) { closePalette(); e.preventDefault(); return; }
-      if (state.settingsOpen) { closeSettingsModal(); e.preventDefault(); return; }
-      closePopovers();
+      if (state.settingsOpen) { closeSettings(); e.preventDefault(); return; }
+      closeFoldersPopover();
       return;
     }
 
-    // Palette navigation
     if (state.paletteOpen) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -1870,69 +1900,67 @@
       }
       if (e.key === 'Enter') {
         e.preventDefault();
-        executePaletteItem(state.paletteIndex);
+        runPaletteItem(state.paletteIndex);
         return;
       }
     }
 
-    // Cmd+K / Cmd+P -> Command Palette
     if (meta && !shift && (key === 'k' || key === 'p')) {
       e.preventDefault();
       if (state.paletteOpen) closePalette();
       else openPalette();
       return;
     }
-    // Cmd+Shift+O -> Toggle Files Sidebar
     if (meta && shift && key === 'o') {
       e.preventDefault();
       toggleSidebar();
       return;
     }
-    // Cmd+O -> Open Folder
     if (meta && !shift && key === 'o') {
       e.preventDefault();
       sendToSwift('openFolder', {});
       return;
     }
-    // Cmd+J or Ctrl+` -> Toggle Output Drawer
     if ((meta && !shift && key === 'j') || (ctrl && e.key === '`')) {
       e.preventDefault();
-      toggleOutputDrawer();
+      toggleOutput();
       return;
     }
-    // Cmd+N -> New Chat
     if (meta && !shift && key === 'n') {
       e.preventDefault();
-      startNewChat();
+      promptNewFile(state.folderPath);
       return;
     }
-    // Cmd+, -> Settings Modal
-    if (meta && e.key === ',') {
+    if (meta && key === ',') {
       e.preventDefault();
-      if (state.settingsOpen) closeSettingsModal();
-      else openSettingsModal();
+      if (state.settingsOpen) closeSettings();
+      else openSettings();
       return;
     }
-    // Cmd+S -> Save open file
     if (meta && !shift && key === 's') {
       e.preventDefault();
       saveOpenFile();
       return;
     }
-    // Cmd+Shift+H -> History
-    if (meta && shift && key === 'h') {
+    if (meta && !shift && key === 'l') {
       e.preventDefault();
-      toggleHistoryPopover();
+      toggleAI();
       return;
     }
-    // Cmd+R -> Run / Stop
+    if (meta && shift && key === 'l') {
+      e.preventDefault();
+      if (state.settings.aiEnabled) {
+        state.ai.open = true;
+        newChat();
+      }
+      return;
+    }
     if (meta && !shift && key === 'r') {
       e.preventDefault();
-      if (state.isCommandRunning) stopShellCommand();
-      else runShellCommand(state.settings.runCommand || dom.outputCmdInput.value);
+      if (state.output.running) stopCommand();
+      else runCommand(state.settings.runCommand || dom.outputCmd.value);
       return;
     }
-    // Cmd+= / Cmd+- / Cmd+0 -> Text Size
     if (meta && (e.key === '=' || e.key === '+')) {
       e.preventDefault();
       adjustFontSize(1);
@@ -1953,313 +1981,257 @@
   // 13. Resizers & Event Binding
   // ---------------------------------------------------------------------------
   function initResizers() {
-    let draggingSidebar = false;
+    let dragSidebar = false;
+    let dragOutput = false;
+
     dom.sidebarResizer.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      draggingSidebar = true;
+      dragSidebar = true;
       dom.sidebarResizer.classList.add('dragging');
     });
 
-    let draggingOutput = false;
     dom.outputResizer.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      draggingOutput = true;
+      dragOutput = true;
       dom.outputResizer.classList.add('dragging');
     });
 
     window.addEventListener('mousemove', (e) => {
-      if (draggingSidebar) {
-        const w = Math.min(480, Math.max(180, e.clientX));
+      if (dragSidebar) {
+        const w = Math.min(460, Math.max(170, e.clientX));
         dom.sidebar.style.width = w + 'px';
+        dom.sidebar.style.flexBasis = w + 'px';
       }
-      if (draggingOutput) {
-        const h = Math.min(window.innerHeight * 0.6, Math.max(110, window.innerHeight - 30 - e.clientY));
+      if (dragOutput) {
+        const h = Math.min(window.innerHeight * 0.65, Math.max(110, window.innerHeight - 36 - e.clientY));
         dom.outputDrawer.style.height = h + 'px';
       }
     });
 
     window.addEventListener('mouseup', () => {
-      if (draggingSidebar) {
-        draggingSidebar = false;
+      if (dragSidebar) {
+        dragSidebar = false;
         dom.sidebarResizer.classList.remove('dragging');
       }
-      if (draggingOutput) {
-        draggingOutput = false;
+      if (dragOutput) {
+        dragOutput = false;
         dom.outputResizer.classList.remove('dragging');
       }
     });
   }
 
   function bindEvents() {
-    document.addEventListener('keydown', handleGlobalKeyDown);
+    document.addEventListener('keydown', handleKeyDown);
 
-    // Close popovers when clicking outside
     document.addEventListener('click', (e) => {
-      if (!dom.popoverHistory.classList.contains('hidden')) {
-        if (!dom.popoverHistory.contains(e.target) && !dom.btnHistory.contains(e.target)) {
-          closePopovers();
-        }
+      if (state.foldersOpen && !dom.popoverFolders.contains(e.target) && !dom.btnFolder.contains(e.target)) {
+        closeFoldersPopover();
       }
-      if (!dom.popoverFolders.classList.contains('hidden')) {
-        if (!dom.popoverFolders.contains(e.target) && !dom.btnFolderSwitcher.contains(e.target)) {
-          closePopovers();
-        }
-      }
-      if (!dom.fileContextMenu.classList.contains('hidden')) {
-        if (!dom.fileContextMenu.contains(e.target)) {
-          dom.fileContextMenu.classList.add('hidden');
-        }
+      if (!dom.fileMenu.classList.contains('hidden') && !dom.fileMenu.contains(e.target)) {
+        dom.fileMenu.classList.add('hidden');
       }
     });
 
-    // Optional native titlebar drag
     dom.titlebar.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
       if (e.target.closest('button')) return;
       sendToSwift('startWindowDrag', {});
     });
 
-    // Titlebar buttons
-    dom.btnHistory.addEventListener('click', toggleHistoryPopover);
+    // Titlebar
+    dom.btnFiles.addEventListener('click', () => toggleSidebar());
     dom.btnPalette.addEventListener('click', openPalette);
-    dom.btnNewChat.addEventListener('click', startNewChat);
-    dom.btnFolderSwitcher.addEventListener('click', toggleFoldersPopover);
-    dom.btnToggleFiles.addEventListener('click', () => toggleSidebar());
-    dom.btnToggleOutput.addEventListener('click', () => toggleOutputDrawer());
-    dom.btnSettings.addEventListener('click', openSettingsModal);
+    dom.btnFolder.addEventListener('click', toggleFoldersPopover);
+    dom.btnAi.addEventListener('click', toggleAI);
+    dom.btnOutput.addEventListener('click', () => toggleOutput());
+    dom.btnSettings.addEventListener('click', openSettings);
 
-    // Sidebar controls
+    // Sidebar
     dom.tabFiles.addEventListener('click', () => setSidebarTab('files'));
     dom.tabSearch.addEventListener('click', () => setSidebarTab('search'));
     dom.btnNewFile.addEventListener('click', () => promptNewFile(state.folderPath));
     dom.btnNewFolder.addEventListener('click', () => promptNewFolder(state.folderPath));
-    dom.btnRefreshTree.addEventListener('click', refreshTreeRoot);
-    dom.btnCloseSidebar.addEventListener('click', () => toggleSidebar(false));
 
-    dom.sidebarFilterInput.addEventListener('input', () => {
-      state.filterQuery = dom.sidebarFilterInput.value;
-      dom.sidebarFilterClear.classList.toggle('hidden', !state.filterQuery);
-      if (state.sidebarTab === 'search') {
-        clearTimeout(searchDebounce);
-        searchDebounce = setTimeout(() => runSidebarContentSearch(state.filterQuery.trim()), 200);
-      } else {
-        renderFileTree();
-      }
+    dom.filterInput.addEventListener('input', () => {
+      state.filterQuery = dom.filterInput.value;
+      dom.filterClear.classList.toggle('hidden', !state.filterQuery);
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(() => {
+        if (state.sidebarTab === 'search') runContentSearch(state.filterQuery.trim());
+        else renderTree();
+      }, 140);
     });
-    dom.sidebarFilterClear.addEventListener('click', () => {
+    dom.filterClear.addEventListener('click', () => {
       state.filterQuery = '';
-      dom.sidebarFilterInput.value = '';
-      dom.sidebarFilterClear.classList.add('hidden');
-      renderFileTree();
+      dom.filterInput.value = '';
+      dom.filterClear.classList.add('hidden');
+      clearTimeout(filterTimer);
+      renderTree();
     });
 
-    // File tree click & context menu
     dom.fileTree.addEventListener('click', (e) => {
-      const openMatch = e.target.closest('[data-open-path]');
-      if (openMatch) {
-        const line = openMatch.getAttribute('data-line');
-        openFilePath(openMatch.getAttribute('data-open-path'), line ? Number(line) : null);
+      if (e.target.closest('[data-open-folder]')) {
+        sendToSwift('openFolder', {});
+        return;
+      }
+      const hit = e.target.closest('[data-open-path]');
+      if (hit) {
+        const line = hit.getAttribute('data-line');
+        openFilePath(hit.getAttribute('data-open-path'), line ? Number(line) : null);
         return;
       }
       const row = e.target.closest('.tree-row');
-      if (row) {
-        handleTreeRowActivate(row.getAttribute('data-path'));
-      }
+      if (row) activateTreeRow(row.getAttribute('data-path'));
     });
 
     dom.fileTree.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       const row = e.target.closest('.tree-row');
       if (row) {
-        const path = row.getAttribute('data-path');
-        const isDir = row.getAttribute('data-dir') === '1';
-        showTreeContextMenu(e.clientX, e.clientY, path, isDir);
+        showTreeMenu(e.clientX, e.clientY, row.getAttribute('data-path'), row.getAttribute('data-dir') === '1');
       } else if (state.folderPath) {
-        showTreeContextMenu(e.clientX, e.clientY, state.folderPath, true);
+        showTreeMenu(e.clientX, e.clientY, state.folderPath, true);
       }
     });
 
-    dom.fileContextMenu.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-ctx-idx]');
+    dom.fileMenu.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ctx]');
       if (!btn) return;
-      const idx = Number(btn.getAttribute('data-ctx-idx'));
-      const item = dom.fileContextMenu._actions && dom.fileContextMenu._actions[idx];
-      dom.fileContextMenu.classList.add('hidden');
+      const item = dom.fileMenu._actions && dom.fileMenu._actions[Number(btn.getAttribute('data-ctx'))];
+      dom.fileMenu.classList.add('hidden');
       if (item && item.action) item.action();
     });
 
-    // Idle & Active Chat composers
-    dom.idleInput.addEventListener('input', () => autoResizeTextarea(dom.idleInput));
-    dom.idleInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        sendPromptText(dom.idleInput.value);
-      }
+    // Editor
+    dom.btnEmptyOpen.addEventListener('click', () => sendToSwift('openFolder', {}));
+    dom.btnSave.addEventListener('click', saveOpenFile);
+    dom.btnCloseFile.addEventListener('click', closeFile);
+    dom.btnPreview.addEventListener('click', () => {
+      if (!state.openFile || !state.openFile.isMarkdown) return;
+      state.openFile.previewMd = !state.openFile.previewMd;
+      renderEditor();
     });
-    dom.btnIdleRetry.addEventListener('click', () => {
-      if (state.lastUserMessage) sendPromptText(state.lastUserMessage);
-    });
-
-    dom.composerInput.addEventListener('input', () => {
-      autoResizeTextarea(dom.composerInput);
-      dom.btnSendChat.disabled = !dom.composerInput.value.trim() || state.isChatStreaming;
-    });
-    dom.composerInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        sendPromptText(dom.composerInput.value);
-      }
-    });
-    dom.btnSendChat.addEventListener('click', () => sendPromptText(dom.composerInput.value));
-    dom.btnStopChat.addEventListener('click', () => {
-      sendToSwift('stopChat', state.activeChatId ? { chatId: state.activeChatId } : {});
-    });
-    dom.btnAttachActiveFile.addEventListener('click', () => {
-      state.attachActiveFile = !state.attachActiveFile;
-      updateContextPill();
+    dom.btnAsk.addEventListener('click', () => {
+      if (!state.openFile) return;
+      state.ai.attach = true;
+      if (!state.ai.open) toggleAI();
+      renderAI();
+      setTimeout(() => dom.aiInput.focus(), 40);
     });
 
-    // Chat message actions (copy code, retry, open settings)
-    dom.chatMessages.addEventListener('click', (e) => {
+    dom.editorTextarea.addEventListener('input', () => {
+      if (!state.openFile) return;
+      state.openFile.content = dom.editorTextarea.value;
+      scheduleGutter();
+      dom.editorDirty.classList.toggle('hidden', state.openFile.content === state.openFile.savedContent);
+    });
+    dom.editorTextarea.addEventListener('scroll', () => {
+      dom.editorGutter.scrollTop = dom.editorTextarea.scrollTop;
+    });
+    dom.editorTextarea.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      e.preventDefault();
+      const ta = dom.editorTextarea;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      ta.value = ta.value.slice(0, start) + '  ' + ta.value.slice(end);
+      ta.selectionStart = ta.selectionEnd = start + 2;
+      if (state.openFile) {
+        state.openFile.content = ta.value;
+        scheduleGutter();
+        dom.editorDirty.classList.toggle('hidden', state.openFile.content === state.openFile.savedContent);
+      }
+    });
+
+    // Output
+    dom.outputCmd.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        runCommand(dom.outputCmd.value);
+      }
+    });
+    dom.btnOutputRun.addEventListener('click', () => runCommand(dom.outputCmd.value));
+    dom.btnOutputStop.addEventListener('click', stopCommand);
+    dom.btnOutputClear.addEventListener('click', () => {
+      state.output.lines = [];
+      state.output.exitCode = null;
+      renderOutputStatus();
+      renderOutputLog();
+    });
+    dom.btnOutputClose.addEventListener('click', () => toggleOutput(false));
+
+    // AI panel
+    dom.btnAiClose.addEventListener('click', () => {
+      state.ai.open = false;
+      renderAI();
+    });
+    dom.btnAiNew.addEventListener('click', newChat);
+    dom.btnAiHistory.addEventListener('click', toggleHistory);
+    dom.btnAiHistoryClose.addEventListener('click', toggleHistory);
+    dom.btnAttachFile.addEventListener('click', () => {
+      state.ai.attach = !state.ai.attach;
+      renderAI();
+    });
+    dom.aiInput.addEventListener('input', () => {
+      autoGrow(dom.aiInput);
+      dom.btnAiSend.disabled = !dom.aiInput.value.trim() || state.ai.streaming;
+    });
+    dom.aiInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendPrompt(dom.aiInput.value);
+      }
+    });
+    dom.btnAiSend.addEventListener('click', () => sendPrompt(dom.aiInput.value));
+    dom.btnAiStop.addEventListener('click', () => {
+      sendToSwift('stopChat', state.ai.chatId ? { chatId: state.ai.chatId } : {});
+    });
+
+    dom.aiMessages.addEventListener('click', (e) => {
       const copyBtn = e.target.closest('[data-copy-code]');
       if (copyBtn) {
         const block = copyBtn.closest('.md-code-block');
         const codeEl = block && block.querySelector('pre code');
         if (codeEl) {
           copyText(codeEl.textContent, 'Copied code');
-          const lbl = copyBtn.querySelector('span');
-          if (lbl) {
-            lbl.textContent = 'Copied';
-            setTimeout(() => { lbl.textContent = 'Copy'; }, 1200);
+          const label = copyBtn.querySelector('span');
+          if (label) {
+            label.textContent = 'Copied';
+            setTimeout(() => { label.textContent = 'Copy'; }, 1200);
           }
         }
         return;
       }
       if (e.target.closest('[data-retry-chat]')) {
-        if (state.lastUserMessage) sendPromptText(state.lastUserMessage);
+        if (state.ai.lastPrompt) sendPrompt(state.ai.lastPrompt);
         return;
       }
-      if (e.target.closest('[data-open-settings]')) {
-        openSettingsModal();
-      }
+      if (e.target.closest('[data-open-settings]')) openSettings();
     });
 
-    // Split Editor events
-    dom.btnToggleEditorSplit.addEventListener('click', toggleEditorSplit);
-    dom.btnEditorSave.addEventListener('click', saveOpenFile);
-    dom.btnEditorClose.addEventListener('click', closeEditorPane);
-    dom.btnEditorCopyPath.addEventListener('click', () => {
-      if (state.openFile) copyText(state.openFile.path, 'Copied file path');
-    });
-    dom.btnEditorAsk.addEventListener('click', () => {
-      if (!state.openFile) return;
-      state.attachActiveFile = true;
-      updateContextPill();
-      const target = state.messages.length ? dom.composerInput : dom.idleInput;
-      target.focus();
-    });
-    dom.btnMdPreview.addEventListener('click', () => {
-      if (!state.openFile || !state.openFile.isMarkdown) return;
-      state.openFile.previewMd = !state.openFile.previewMd;
-      renderEditorPane();
-    });
-    dom.editorTextarea.addEventListener('input', () => {
-      if (!state.openFile) return;
-      state.openFile.content = dom.editorTextarea.value;
-      updateEditorGutter();
-      renderEditorHeader();
-    });
-    dom.editorTextarea.addEventListener('scroll', () => {
-      dom.editorGutter.scrollTop = dom.editorTextarea.scrollTop;
-    });
-    dom.editorTextarea.addEventListener('keydown', (e) => {
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        const ta = dom.editorTextarea;
-        const start = ta.selectionStart;
-        const end = ta.selectionEnd;
-        ta.value = ta.value.slice(0, start) + '  ' + ta.value.slice(end);
-        ta.selectionStart = ta.selectionEnd = start + 2;
-        if (state.openFile) {
-          state.openFile.content = ta.value;
-          updateEditorGutter();
-          renderEditorHeader();
-        }
-      }
-    });
-
-    // Output Drawer events
-    dom.outputCmdInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        runShellCommand(dom.outputCmdInput.value);
-      }
-    });
-    dom.btnDrawerRun.addEventListener('click', () => runShellCommand(dom.outputCmdInput.value));
-    dom.btnDrawerStop.addEventListener('click', stopShellCommand);
-    dom.btnDrawerClear.addEventListener('click', () => {
-      state.outputLines = [];
-      renderOutputLog();
-    });
-    dom.btnDrawerToChat.addEventListener('click', () => {
-      const txt = state.outputLines.map((l) => l.text).join('').trim();
-      if (!txt) {
-        showToast('No output to attach');
-        return;
-      }
-      const snippet = '```text\n' + txt.slice(-4000) + '\n```\n';
-      const target = state.messages.length ? dom.composerInput : dom.idleInput;
-      target.value = snippet + target.value;
-      autoResizeTextarea(target);
-      target.focus();
-      if (state.messages.length) dom.btnSendChat.disabled = false;
-    });
-    dom.btnDrawerClose.addEventListener('click', () => toggleOutputDrawer(false));
-
-    // Footer events
-    dom.btnFooterRun.addEventListener('click', () => {
-      if (state.isCommandRunning) {
-        stopShellCommand();
-      } else {
-        const cmd = dom.outputCmdInput.value.trim() || state.settings.runCommand;
-        if (cmd) runShellCommand(cmd);
-        else {
-          toggleOutputDrawer(true);
-          dom.outputCmdInput.focus();
-        }
-      }
-    });
-    dom.btnFooterModel.addEventListener('click', openSettingsModal);
-
-    // History Popover events
-    dom.btnCloseHistory.addEventListener('click', closePopovers);
-    dom.historyList.addEventListener('click', (e) => {
-      const delBtn = e.target.closest('[data-delete-chat]');
-      if (delBtn) {
-        e.stopPropagation();
-        const chatId = delBtn.getAttribute('data-delete-chat');
-        sendToSwift('deleteChat', { chatId });
+    dom.aiHistoryList.addEventListener('click', (e) => {
+      const del = e.target.closest('[data-delete-chat]');
+      if (del) {
+        sendToSwift('deleteChat', { chatId: del.getAttribute('data-delete-chat') });
         return;
       }
       const item = e.target.closest('[data-load-chat]');
-      if (item) {
-        sendToSwift('loadChat', { chatId: item.getAttribute('data-load-chat') });
-      }
+      if (item) sendToSwift('loadChat', { chatId: item.getAttribute('data-load-chat') });
     });
 
-    // Folder Switcher Popover events
-    dom.btnPopoverOpenFolder.addEventListener('click', () => {
-      closePopovers();
+    // Folder popover
+    dom.btnOpenFolder.addEventListener('click', () => {
+      closeFoldersPopover();
       sendToSwift('openFolder', {});
     });
     dom.folderList.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-switch-folder]');
       if (!btn) return;
-      closePopovers();
+      closeFoldersPopover();
       sendToSwift('openFolder', { path: btn.getAttribute('data-switch-folder') });
     });
 
-    // Command Palette events
+    // Palette
     dom.backdropPalette.addEventListener('click', (e) => {
       if (e.target === dom.backdropPalette) closePalette();
     });
@@ -2268,44 +2240,47 @@
       renderPalette();
     });
     dom.paletteResults.addEventListener('click', (e) => {
-      const item = e.target.closest('[data-palette-idx]');
-      if (item) executePaletteItem(Number(item.getAttribute('data-palette-idx')));
+      const item = e.target.closest('[data-idx]');
+      if (item) runPaletteItem(Number(item.getAttribute('data-idx')));
     });
 
-    // Settings Modal events
+    // Settings
     dom.backdropSettings.addEventListener('click', (e) => {
-      if (e.target === dom.backdropSettings) closeSettingsModal();
+      if (e.target === dom.backdropSettings) closeSettings();
     });
-    dom.btnCloseSettings.addEventListener('click', closeSettingsModal);
-    dom.btnCancelSettings.addEventListener('click', closeSettingsModal);
-    dom.btnSaveSettings.addEventListener('click', saveSettingsFromModal);
-    dom.btnToggleKeyVis.addEventListener('click', () => {
-      const isPw = dom.settingApiKey.type === 'password';
-      dom.settingApiKey.type = isPw ? 'text' : 'password';
-      dom.btnToggleKeyVis.textContent = isPw ? 'Hide' : 'Show';
+    dom.btnSettingsClose.addEventListener('click', closeSettings);
+    dom.btnSettingsCancel.addEventListener('click', closeSettings);
+    dom.btnSettingsSave.addEventListener('click', () => saveSettings());
+    dom.switchAi.addEventListener('click', () => {
+      const on = !dom.switchAi.classList.contains('on');
+      dom.switchAi.classList.toggle('on', on);
+      dom.switchAi.setAttribute('aria-checked', on ? 'true' : 'false');
+      dom.aiSettings.classList.toggle('hidden', !on);
     });
-    dom.backdropSettings.querySelectorAll('[data-preset-url]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        dom.settingBaseUrl.value = btn.getAttribute('data-preset-url');
-      });
+    dom.settingProvider.addEventListener('change', onProviderChange);
+    dom.btnFetchModels.addEventListener('click', fetchModels);
+    dom.btnKeyVis.addEventListener('click', () => {
+      const hidden = dom.settingApiKey.type === 'password';
+      dom.settingApiKey.type = hidden ? 'text' : 'password';
+      dom.btnKeyVis.textContent = hidden ? 'Hide' : 'Show';
     });
-    dom.themeBtnDark.addEventListener('click', () => {
-      dom.themeBtnDark.classList.add('active');
-      dom.themeBtnLight.classList.remove('active');
+    dom.themeDark.addEventListener('click', () => {
+      dom.themeDark.classList.add('active');
+      dom.themeLight.classList.remove('active');
     });
-    dom.themeBtnLight.addEventListener('click', () => {
-      dom.themeBtnLight.classList.add('active');
-      dom.themeBtnDark.classList.remove('active');
+    dom.themeLight.addEventListener('click', () => {
+      dom.themeLight.classList.add('active');
+      dom.themeDark.classList.remove('active');
     });
     dom.settingFontSize.addEventListener('input', () => {
       dom.settingFontSizeVal.textContent = dom.settingFontSize.value + 'px';
     });
-    dom.btnResetFontSize.addEventListener('click', () => {
+    dom.btnResetFont.addEventListener('click', () => {
       dom.settingFontSize.value = '13';
       dom.settingFontSizeVal.textContent = '13px';
     });
 
-    // Dialog Modal events
+    // Dialog
     dom.backdropDialog.addEventListener('click', (e) => {
       if (e.target === dom.backdropDialog) closeDialog();
     });
@@ -2329,19 +2304,16 @@
   // 14. Boot
   // ---------------------------------------------------------------------------
   function init() {
-    if (window.OptimizeIcons) {
-      window.OptimizeIcons.hydrateIcons(document);
-    }
-    applyThemeAndFont(state.settings);
-    renderFileTree();
-    renderChatView();
+    if (window.LatticeIcons) window.LatticeIcons.hydrateIcons(document);
+    fillProviderSelect();
+    applyTheme();
+    renderEditor();
+    renderAI();
+    renderTree();
     renderOutputStatus();
     initResizers();
     bindEvents();
-
-    // Signal Swift backend that window.optimizeReceive is ready
     sendToSwift('appReady', {});
-    setTimeout(() => dom.idleInput.focus(), 50);
   }
 
   if (document.readyState === 'loading') {

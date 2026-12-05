@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             backing: .buffered,
             defer: false
         )
-        win.title = "Optimize"
+        win.title = "Lattice"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = false
@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         win.backgroundColor = Self.darkCanvasColor
         win.appearance = NSAppearance(named: .darkAqua)
         win.center()
-        win.setFrameAutosaveName("OptimizeMainWindow")
+        win.setFrameAutosaveName("LatticeMainWindow")
         win.delegate = self
 
         self.window = win
@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     private func setupWebView() {
         let contentController = WKUserContentController()
-        contentController.add(bridge, name: "optimize")
+        contentController.add(bridge, name: "lattice")
 
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         body { background:#161618; color:#f2f2f4; font-family:-apple-system,sans-serif; display:flex; align-items:center; justify-content:center; height:100vh; margin:0; }
         .msg { text-align:center; color:#8e8e94; font-size:13px; }
         </style></head>
-        <body><div class="msg">Optimize UI resources not found (Resources/ui/index.html).</div></body>
+        <body><div class="msg">Lattice UI resources not found (Resources/ui/index.html).</div></body>
         </html>
         """
         webView.loadHTMLString(fallbackHTML, baseURL: nil)
@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let appMenu = NSMenu()
         appMenuItem.submenu = appMenu
 
-        appMenu.addItem(withTitle: "About Optimize", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Lattice", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
 
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
@@ -192,12 +192,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         appMenu.addItem(settingsItem)
         appMenu.addItem(.separator())
 
-        appMenu.addItem(withTitle: "Hide Optimize", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide Lattice", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthersItem = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthersItem.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Optimize", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Lattice", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         // File Menu
         let fileMenuItem = NSMenuItem()
@@ -205,9 +205,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let fileMenu = NSMenu(title: "File")
         fileMenuItem.submenu = fileMenu
 
-        let newChatItem = NSMenuItem(title: "New Chat", action: #selector(menuNewChat), keyEquivalent: "n")
-        newChatItem.target = self
-        fileMenu.addItem(newChatItem)
+        let newFileItem = NSMenuItem(title: "New File…", action: #selector(menuNewFile), keyEquivalent: "n")
+        newFileItem.target = self
+        fileMenu.addItem(newFileItem)
 
         let openFolderItem = NSMenuItem(title: "Open Folder…", action: #selector(menuOpenFolder), keyEquivalent: "o")
         openFolderItem.target = self
@@ -263,6 +263,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         toggleOutputItem.target = self
         viewMenu.addItem(toggleOutputItem)
 
+        let aiItem = NSMenuItem(title: "AI Assistant", action: #selector(menuToggleAI), keyEquivalent: "l")
+        aiItem.target = self
+        viewMenu.addItem(aiItem)
+
         let runItem = NSMenuItem(title: "Run", action: #selector(menuRunApp), keyEquivalent: "r")
         runItem.target = self
         viewMenu.addItem(runItem)
@@ -288,12 +292,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // MARK: - Menu Actions
 
     @objc private func menuOpenSettings() { bridge.emitMenuAction("openSettings") }
-    @objc private func menuNewChat() { bridge.emitMenuAction("newChat") }
+    @objc private func menuNewFile() { bridge.emitMenuAction("newFile") }
     @objc private func menuOpenFolder() { bridge.emitMenuAction("openFolder") }
     @objc private func menuSaveFile() { bridge.emitMenuAction("saveFile") }
     @objc private func menuCommandPalette() { bridge.emitMenuAction("commandPalette") }
     @objc private func menuToggleFiles() { bridge.emitMenuAction("toggleFiles") }
     @objc private func menuToggleOutput() { bridge.emitMenuAction("toggleOutput") }
+    @objc private func menuToggleAI() { bridge.emitMenuAction("toggleAI") }
     @objc private func menuRunApp() { bridge.emitMenuAction("runApp") }
 }
 

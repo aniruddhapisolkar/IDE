@@ -1,6 +1,9 @@
 import Foundation
 
 struct AppSettings: Codable {
+    /// AI integrations are opt-in: a fresh install is a plain editor.
+    var aiEnabled: Bool
+    var provider: String
     var apiBaseUrl: String
     var apiKey: String
     var model: String
@@ -11,9 +14,11 @@ struct AppSettings: Codable {
     var runCommand: String
 
     static let defaultSettings = AppSettings(
-        apiBaseUrl: "http://localhost:11434/v1",
+        aiEnabled: false,
+        provider: "",
+        apiBaseUrl: "",
         apiKey: "",
-        model: "llama3.2",
+        model: "",
         theme: "dark",
         fontSize: 13,
         lastFolder: "",
@@ -23,6 +28,8 @@ struct AppSettings: Codable {
 
     func toDictionary() -> [String: Any] {
         [
+            "aiEnabled": aiEnabled,
+            "provider": provider,
             "apiBaseUrl": apiBaseUrl,
             "apiKey": apiKey,
             "model": model,
@@ -92,7 +99,7 @@ struct ChatThreadRecord: Codable {
 }
 
 final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private let ioQueue = DispatchQueue(label: "dev.optimize.ai", qos: .userInitiated)
+    private let ioQueue = DispatchQueue(label: "dev.lattice.ai", qos: .userInitiated)
     private let stateLock = NSLock()
 
     private let baseDirURL: URL
@@ -123,9 +130,11 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     override init() {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        self.baseDirURL = home.appendingPathComponent(".optimize", isDirectory: true)
-        self.settingsURL = baseDirURL.appendingPathComponent("settings.json")
-        self.chatsDirURL = baseDirURL.appendingPathComponent("chats", isDirectory: true)
+        let baseDir = home.appendingPathComponent(".lattice", isDirectory: true)
+        AIClient.migrateLegacyData(in: home, to: baseDir)
+        self.baseDirURL = baseDir
+        self.settingsURL = baseDir.appendingPathComponent("settings.json")
+        self.chatsDirURL = baseDir.appendingPathComponent("chats", isDirectory: true)
         super.init()
 
         let config = URLSessionConfiguration.default
@@ -139,6 +148,15 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private func ensureDirectories() {
         try? FileManager.default.createDirectory(at: baseDirURL, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: chatsDirURL, withIntermediateDirectories: true)
+    }
+
+    /// Carries settings and chats over from the app's previous name, once.
+    private static func migrateLegacyData(in home: URL, to baseDir: URL) {
+        let fm = FileManager.default
+        let legacy = home.appendingPathComponent(".optimize", isDirectory: true)
+        guard !fm.fileExists(atPath: baseDir.path),
+              fm.fileExists(atPath: legacy.path) else { return }
+        try? fm.copyItem(at: legacy, to: baseDir)
     }
 
     // MARK: - Settings
@@ -159,6 +177,12 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         }
 
         var settings = AppSettings.defaultSettings
+        if let v = json["aiEnabled"] as? Bool {
+            settings.aiEnabled = v
+        } else if let v = json["aiEnabled"] as? NSNumber {
+            settings.aiEnabled = v.boolValue
+        }
+        if let v = json["provider"] as? String { settings.provider = v }
         if let v = json["apiBaseUrl"] as? String { settings.apiBaseUrl = v }
         if let v = json["apiKey"] as? String { settings.apiKey = v }
         if let v = json["model"] as? String { settings.model = v }
@@ -185,6 +209,14 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         defer { stateLock.unlock() }
 
         var settings = readSettingsLocked()
+        if let v = payload["aiEnabled"] as? Bool {
+            settings.aiEnabled = v
+        } else if let v = payload["aiEnabled"] as? NSNumber {
+            settings.aiEnabled = v.boolValue
+        }
+        if let v = payload["provider"] as? String {
+            settings.provider = v.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         if let v = payload["apiBaseUrl"] as? String {
             settings.apiBaseUrl = v.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -309,7 +341,7 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         ioQueue.async { [weak self] in
             guard let self else { return }
             guard let thread = self.readChatThread(chatId: chatId) else {
-                completion(.failure(NSError(domain: "OptimizeAI", code: 404, userInfo: [
+                completion(.failure(NSError(domain: "LatticeAI", code: 404, userInfo: [
                     NSLocalizedDescriptionKey: "Chat not found: \(chatId)"
                 ])))
                 return
@@ -322,7 +354,7 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         ioQueue.async { [weak self] in
             guard let self else { return }
             guard let url = self.chatFileURL(for: chatId) else {
-                completion(.failure(NSError(domain: "OptimizeAI", code: 400, userInfo: [
+                completion(.failure(NSError(domain: "LatticeAI", code: 400, userInfo: [
                     NSLocalizedDescriptionKey: "Invalid chatId."
                 ])))
                 return
@@ -369,13 +401,21 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             self.cancelActiveStreamIfNeeded()
 
             let settings = self.loadSettings()
+            guard settings.aiEnabled else {
+                onError(chatId, "AI features are off. Enable them in Settings (⌘,).")
+                return
+            }
+
             let chosenModel: String
             if let override = modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
                 chosenModel = override
-            } else if !settings.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                chosenModel = settings.model
             } else {
-                chosenModel = "llama3.2"
+                let configured = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !configured.isEmpty else {
+                    onError(chatId, "No model configured. Open Settings (⌘,) to choose a provider and model.")
+                    return
+                }
+                chosenModel = configured
             }
 
             let nowISO = Self.isoTimestamp()
@@ -419,13 +459,13 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             onStarted(resolvedChatId, thread.title, chosenModel, thread.createdAt)
 
             guard let endpointURL = Self.normalizedCompletionsURL(from: settings.apiBaseUrl) else {
-                onError(resolvedChatId, "Invalid API Base URL: \(settings.apiBaseUrl)")
+                onError(resolvedChatId, "No API base URL set. Open Settings (⌘,) to add one.")
                 return
             }
 
             var apiMessages: [[String: String]] = []
             var systemParts: [String] = [
-                "You are Optimize, a concise, accurate software engineering assistant inside a local macOS workspace IDE."
+                "You are Lattice, a concise, accurate software engineering assistant inside a local macOS code editor."
             ]
             if let wp = workspacePath, !wp.isEmpty {
                 systemParts.append("Active workspace: \(wp)")
@@ -699,26 +739,84 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         stream.onDone(stream.accumulatedContent, stream.stoppedByUser)
     }
 
+    // MARK: - Models
+
+    /// Lists the models a base URL exposes, so the picker never goes stale.
+    func listModels(completion: @escaping @Sendable (Result<[String], Error>) -> Void) {
+        let settings = loadSettings()
+        guard let url = Self.modelsURL(from: settings.apiBaseUrl) else {
+            completion(.failure(NSError(domain: "LatticeAI", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Set an API base URL first."
+            ])))
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let apiKey = settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            if let error {
+                completion(.failure(error))
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+            let body = data ?? Data()
+            guard status < 400 else {
+                completion(.failure(NSError(domain: "LatticeAI", code: status, userInfo: [
+                    NSLocalizedDescriptionKey: Self.extractAPIError(data: body, statusCode: status)
+                ])))
+                return
+            }
+
+            var ids: [String] = []
+            if let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                if let list = obj["data"] as? [[String: Any]] {
+                    ids = list.compactMap { $0["id"] as? String }
+                } else if let list = obj["models"] as? [[String: Any]] {
+                    ids = list.compactMap { ($0["id"] as? String) ?? ($0["name"] as? String) }
+                } else if let list = obj["models"] as? [String] {
+                    ids = list
+                }
+            }
+            completion(.success(ids.filter { !$0.isEmpty }.sorted()))
+        }.resume()
+    }
+
     // MARK: - Helpers
 
     static func normalizedCompletionsURL(from rawBase: String) -> URL? {
         var base = rawBase.trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.isEmpty {
-            base = "http://localhost:11434/v1"
-        }
+        guard !base.isEmpty else { return nil }
         while base.hasSuffix("/") {
             base.removeLast()
         }
 
-        let fullString: String
         if base.hasSuffix("/chat/completions") {
-            fullString = base
-        } else if base.range(of: #"/v\d+$"#, options: .regularExpression) != nil {
-            fullString = base + "/chat/completions"
-        } else {
-            fullString = base + "/v1/chat/completions"
+            return URL(string: base)
         }
-        return URL(string: fullString)
+
+        // An API root already ends in a version segment (/v1, /v1beta) or in
+        // "openai" (Gemini's compatibility path); a bare host does not.
+        let lastSegment = base.split(separator: "/").last.map(String.init) ?? ""
+        let isAPIRoot = lastSegment.range(of: #"^v\d+[a-z]*$"#, options: .regularExpression) != nil
+            || lastSegment == "openai"
+
+        return URL(string: isAPIRoot ? base + "/chat/completions" : base + "/v1/chat/completions")
+    }
+
+    static func modelsURL(from rawBase: String) -> URL? {
+        guard let completions = normalizedCompletionsURL(from: rawBase) else { return nil }
+        let full = completions.absoluteString
+        if full.hasSuffix("/chat/completions") {
+            return URL(string: String(full.dropLast("/chat/completions".count)) + "/models")
+        }
+        return URL(string: full + "/models")
     }
 
     private static func extractDeltaContent(fromJSONLine jsonStr: String) -> String? {

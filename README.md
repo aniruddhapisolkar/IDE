@@ -1,58 +1,52 @@
-# Optimize
+# Lattice
 
-A minimal, zero-dependency native macOS AI coding workspace built with pure **Swift + AppKit + WebKit** (`WKWebView`) and a **vanilla HTML/CSS/JS** interface.
+A minimal, zero-dependency native macOS code editor built with pure **Swift + AppKit + WebKit** (`WKWebView`) and a **vanilla HTML/CSS/JS** interface.
 
-- **Zero external dependencies:** Links only Apple system frameworks (`Cocoa`, `WebKit`, `Foundation`); zero npm packages, bundlers, or third-party Swift crates.
-- **Calm dark & light workspace:** Flat `#161618` dark canvas with `1px` `#262628` hairlines (plus a Light mode toggle), custom draggable 36pt titlebar, and crisp inline SVG icons.
-- **Built-in AI chat & file context:** Streams from any OpenAI-compatible `/v1/chat/completions` endpoint (Ollama, oMLX, LM Studio, OpenAI) with Markdown/code rendering, file attachments, and local chat persistence in `~/.optimize/chats/`.
-- **Workspace tools:** File tree explorer, split code viewer/editor (`⌘S` save), native Swift workspace text/filename search, and a live shell command runner (`Run` / `⌘R`) with streaming output.
+- **Editor first.** Files open in the main pane at full width — no split view, no chat column to work around. The file tree, editor, search, quick open (`⌘K`) and command runner are the whole app.
+- **AI is opt-in.** Fresh installs start with AI integrations **off**: no assistant pane, no composer, no model calls. Turn it on in Settings when you want it, and the editor stays the primary surface.
+- **Any provider.** Presets for OpenRouter, OpenAI, Anthropic, Google Gemini, OpenCode, Groq, Mistral, DeepSeek, xAI, Together, Fireworks, Cerebras, Perplexity, Cohere and local servers ([redacted], LM Studio, llama.cpp, vLLM) — plus a custom option for any other OpenAI-compatible endpoint, including providers added later. *Load models* pulls the live model list from the endpoint.
+- **Zero external dependencies:** only Apple system frameworks (`Cocoa`, `WebKit`, `Foundation`); no npm packages, bundlers or third-party Swift crates.
+- **Calm dark & light workspace:** flat `#161618` canvas with `1px` hairlines, a custom draggable 36pt titlebar and crisp inline SVG icons.
 
 ---
 
 ## Install
 
-### Option 1: Disk Image (`Optimize.dmg`)
-1. Download or open **`Optimize.dmg`** from this repository.
-2. Drag **`Optimize.app`** into **`Applications`**.
-3. Launch **Optimize** (macOS 13.0+).
+### Option 1: Disk Image (`Lattice.dmg`)
+1. Download or open **`Lattice.dmg`** from this repository.
+2. Drag **`Lattice.app`** into **`Applications`**.
+3. Launch **Lattice** (macOS 13.0+).
 
-> Note: The app bundle is ad-hoc signed. If macOS Gatekeeper warns on first launch, right-click `Optimize.app` → **Open**, or run:
+> Note: The app bundle is ad-hoc signed. If macOS Gatekeeper warns on first launch, right-click `Lattice.app` → **Open**, or run:
 > ```sh
-> xattr -dr com.apple.quarantine /Applications/Optimize.app
+> xattr -dr com.apple.quarantine /Applications/Lattice.app
 > ```
 
 ### Option 2: Build from Source
 Requires macOS 13.0+ and Xcode Command Line Tools (`swiftc`).
 
 ```sh
-git clone https://github.com/aniruddhapisolkar/Optimize.git
-cd Optimize
-./build.sh
-open Optimize.app
+git clone https://github.com/aniruddhapisolkar/Lattice.git
+cd Lattice
+./build.sh          # builds Lattice.app
+./scripts/make_dmg.sh   # optional: rebuilds Lattice.dmg
+open Lattice.app
 ```
 
 ---
 
-## Configuration (`⌘,` or `~/.optimize/settings.json`)
+## Settings (`⌘,`)
 
-Open Settings with **`⌘,`** (or edit `~/.optimize/settings.json` directly):
+**AI integrations** — off by default. When enabled:
 
-```json
-{
-  "apiBaseUrl": "http://localhost:11434/v1",
-  "apiKey": "",
-  "model": "llama3.2",
-  "theme": "dark",
-  "fontSize": 13,
-  "lastFolder": "",
-  "recentFolders": [],
-  "runCommand": ""
-}
-```
+| Field | Notes |
+| --- | --- |
+| Provider | Presets fill the base URL; every field stays editable |
+| Base URL | API root (`https://api.openai.com/v1`) or a full `…/chat/completions` endpoint |
+| Model | Type an id, or press **Load models** to list what the endpoint offers |
+| API key | Stored locally in `~/.lattice/settings.json`, sent only to that base URL |
 
-- **Local models (Ollama / oMLX / LM Studio):** Point `apiBaseUrl` to your local server (e.g. `http://localhost:11434/v1` for Ollama, `http://localhost:1234/v1` for LM Studio) and leave `apiKey` blank if not required.
-- **OpenAI / hosted APIs:** Set `apiBaseUrl` to `https://api.openai.com/v1`, set `model`, and provide your `apiKey`.
-- **Chat history:** Conversations are stored locally as JSON files under `~/.optimize/chats/`.
+Settings are written to `~/.lattice/settings.json`; chats (when AI is on) live in `~/.lattice/chats/`. Existing `~/.optimize` data is copied over once on first launch.
 
 ---
 
@@ -60,14 +54,15 @@ Open Settings with **`⌘,`** (or edit `~/.optimize/settings.json` directly):
 
 | Action | Shortcut |
 | --- | --- |
-| Command Palette (search files, chats, actions) | `⌘K` or `⌘P` |
+| Quick Open (files, then commands) | `⌘K` or `⌘P` |
 | Open Folder | `⌘O` |
 | Toggle Files Sidebar | `⌘⇧O` |
-| Toggle Output / Runner Drawer | `⌘J` or `` ⌃` `` |
-| New Chat | `⌘N` |
-| Chat History | `⌘⇧H` |
+| New File | `⌘N` |
 | Save Open File | `⌘S` |
+| Toggle Output / Runner | `⌘J` or `` ⌃` `` |
 | Run / Stop Command | `⌘R` |
+| AI Assistant panel (when enabled) | `⌘L` |
+| New AI chat (when enabled) | `⌘⇧N` in the panel / `⌘⇧L` |
 | Settings | `⌘,` |
 | Increase / Decrease / Reset Text Size | `⌘=` / `⌘-` / `⌘0` |
 
@@ -76,14 +71,16 @@ Open Settings with **`⌘,`** (or edit `~/.optimize/settings.json` directly):
 ## Project Layout
 
 ```text
-Optimize/
+Lattice/
 ├── Sources/              # Native Swift backend (AppKit, WKWebView bridge, FS/Runner, AIClient)
 ├── Resources/
-│   ├── Optimize.icns     # Custom monochrome macOS app icon
+│   ├── Lattice.icns      # Black tile, white lattice app icon
 │   └── ui/               # Vanilla HTML/CSS/JS frontend (index.html, styles.css, icons.js, app.js)
-├── scripts/make_icon.py  # Icon generator script
-├── Info.plist            # Bundle metadata (dev.optimize.app, macOS 13.0+)
+├── scripts/
+│   ├── make_icon.py      # Icon generator (writes Lattice.icns)
+│   └── make_dmg.sh       # Build + package Lattice.dmg
+├── Info.plist            # Bundle metadata (dev.lattice.app, macOS 13.0+)
 ├── CONTRACT.md           # Swift <-> JS WKScriptMessageHandler protocol
-├── build.sh              # Compiles Sources/*.swift into Optimize.app
-└── Optimize.dmg          # Packaged macOS disk image
+├── build.sh              # Compiles Sources/*.swift into Lattice.app
+└── Lattice.dmg           # Packaged macOS disk image
 ```

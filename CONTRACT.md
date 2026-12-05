@@ -1,4 +1,4 @@
-# Optimize — Swift ↔ JS Bridge Contract (`CONTRACT.md`)
+# Lattice — Swift ↔ JS Bridge Contract (`CONTRACT.md`)
 
 **Version:** 1.0  
 **Target:** Pure Swift (`AppKit` + `WebKit`, macOS 13.0+) ↔ Vanilla HTML/CSS/JS (`WKWebView`)  
@@ -8,24 +8,24 @@
 
 ## 1. Transport Envelope
 
-### 1.1 JS → Swift (`WKScriptMessageHandler` named `"optimize"`)
+### 1.1 JS → Swift (`WKScriptMessageHandler` named `"lattice"`)
 
 Every message from the web UI to Swift MUST be posted as:
 
 ```js
-window.webkit.messageHandlers.optimize.postMessage({
+window.webkit.messageHandlers.lattice.postMessage({
   id: "req-1",          // string: unique correlation ID (e.g. crypto.randomUUID())
   type: "readFile",     // string: message type (see §2)
   payload: { ... }      // object: request arguments (use {} if none)
 });
 ```
 
-### 1.2 Swift → JS (`window.optimizeReceive`)
+### 1.2 Swift → JS (`window.latticeReceive`)
 
 Swift dispatches every response, stream chunk, and unsolicited event on the **main thread** using `WKWebView.evaluateJavaScript`:
 
 ```js
-window.optimizeReceive({
+window.latticeReceive({
   id: "req-1",          // string | null: echoes originating request id, or null for unsolicited events
   type: "fileContent",  // string: response/event type (see §2)
   ok: true,             // boolean: true on success, false on failure
@@ -34,9 +34,9 @@ window.optimizeReceive({
 });
 ```
 
-> **Rule for JSON serialization:** Swift MUST serialize the envelope via `JSONSerialization.data(withJSONObject:)` into UTF-8 JSON and pass it safely into `window.optimizeReceive(<json>)` so newlines, quotes, Unicode, and code blocks never break JS evaluation.
+> **Rule for JSON serialization:** Swift MUST serialize the envelope via `JSONSerialization.data(withJSONObject:)` into UTF-8 JSON and pass it safely into `window.latticeReceive(<json>)` so newlines, quotes, Unicode, and code blocks never break JS evaluation.
 >
-> **Rule for `window.optimizeReceive` registration:** Frontend MUST define `window.optimizeReceive = function(msg) { ... }` synchronously before posting `appReady`.
+> **Rule for `window.latticeReceive` registration:** Frontend MUST define `window.latticeReceive = function(msg) { ... }` synchronously before posting `appReady`.
 
 ---
 
@@ -45,9 +45,9 @@ window.optimizeReceive({
 ### 2.1 Lifecycle & Window
 
 #### `appReady` (JS → Swift)
-Sent once when the DOM and `window.optimizeReceive` are ready.
+Sent once when the DOM and `window.latticeReceive` are ready.
 - **Request `payload`:** `{}`
-- **Swift response(s):** Swift immediately sends `settings` (same as `getSettings`) and `chatsList` (same as `listChats`). If `settings.lastFolder` exists on disk, Swift may also send `folderOpened` and initial `treeList`.
+- **Swift response(s):** Swift immediately sends `settings` (same as `getSettings`) and, only when `aiEnabled` is `true`, `chatsList` (same as `listChats`). If `settings.lastFolder` exists on disk, Swift may also send `folderOpened` and initial `treeList`.
 
 #### `startWindowDrag` (JS → Swift, optional)
 Allows dragging the frameless `fullSizeContentView` window from empty titlebar regions.
@@ -78,7 +78,7 @@ Opens a folder picker (`NSOpenPanel`) or switches directly to a specified folder
     "recentFolders": ["/Users/name/project", "/Users/name/other"]
   }
   ```
-  Swift updates `lastFolder` and `recentFolders` in `~/.optimize/settings.json`.
+  Swift updates `lastFolder` and `recentFolders` in `~/.lattice/settings.json`.
 
 #### 2) `listTree`
 Lists entries inside a directory (supports lazy expansion with `depth: 1`, or deeper listing).
@@ -261,12 +261,14 @@ Terminates the currently running `Process` (SIGTERM, then SIGKILL if needed).
 
 ---
 
-### 2.4 AI Chat & History (`~/.optimize/chats/`)
+### 2.4 AI Chat & History (`~/.lattice/chats/`)
+
+AI is opt-in. While `aiEnabled` is `false` (the default), every AI message in this section is answered with `ok: false` and the error `AI features are off. Enable them in Settings (⌘,).` The editor, file tree and runner work without it. Any OpenAI-compatible provider works — hosted (OpenRouter, OpenAI, Anthropic's compatibility layer, Google Gemini's `/v1beta/openai`, OpenCode, Groq, …) or local.
 
 Supports any OpenAI-compatible `/v1/chat/completions` endpoint (Ollama, oMLX, LM Studio, OpenAI, etc.) using `URLSession` SSE streaming (`"stream": true`).
 
 #### 8) `sendChat`
-Appends the user message to the chat (creating a new chat if `chatId` is omitted/empty), persists to `~/.optimize/chats/<chatId>.json`, and streams the assistant reply.
+Appends the user message to the chat (creating a new chat if `chatId` is omitted/empty), persists to `~/.lattice/chats/<chatId>.json`, and streams the assistant reply.
 - **JS → Swift (`type: "sendChat"`):**
   ```json
   {
@@ -337,7 +339,7 @@ Cancels the active `URLSession` chat request/stream and persists any partial ass
   (The active `sendChat` stream also finalizes cleanly with `chatDone` and `"stopped": true`.)
 
 #### 10) `listChats`
-Lists saved conversations from `~/.optimize/chats/`, sorted by `updatedAt` descending.
+Lists saved conversations from `~/.lattice/chats/`, sorted by `updatedAt` descending.
 - **JS → Swift (`type: "listChats"`):**
   ```json
   {
@@ -363,7 +365,7 @@ Lists saved conversations from `~/.optimize/chats/`, sorted by `updatedAt` desce
   ```
 
 #### 11) `loadChat`
-Loads a full conversation thread from `~/.optimize/chats/<chatId>.json`.
+Loads a full conversation thread from `~/.lattice/chats/<chatId>.json`.
 - **JS → Swift (`type: "loadChat"`):**
   ```json
   {
@@ -397,7 +399,7 @@ Loads a full conversation thread from `~/.optimize/chats/<chatId>.json`.
   ```
 
 #### 12) `deleteChat`
-Deletes `~/.optimize/chats/<chatId>.json`.
+Deletes `~/.lattice/chats/<chatId>.json`.
 - **JS → Swift (`type: "deleteChat"`):**
   ```json
   {
@@ -414,14 +416,16 @@ Deletes `~/.optimize/chats/<chatId>.json`.
 
 ---
 
-### 2.5 Settings (`~/.optimize/settings.json`)
+### 2.5 Settings (`~/.lattice/settings.json`)
 
 #### Settings Schema
 ```json
 {
-  "apiBaseUrl": "http://localhost:11434/v1",
+  "aiEnabled": false,
+  "provider": "",
+  "apiBaseUrl": "",
   "apiKey": "",
-  "model": "llama3.2",
+  "model": "",
   "theme": "dark",
   "fontSize": 13,
   "lastFolder": "",
@@ -429,22 +433,35 @@ Deletes `~/.optimize/chats/<chatId>.json`.
   "runCommand": ""
 }
 ```
+- `aiEnabled`: boolean, default `false` — AI integrations, chat history and the assistant panel are off unless this is `true`
+- `provider`: provider preset id chosen in Settings (`"openrouter"`, `"openai"`, `"anthropic"`, `"google"`, `"opencode"`, `"groq"`, local ids, `"custom"`, …); informational only — the request uses `apiBaseUrl`
 - `theme`: `"dark"` | `"light"`
 - `fontSize`: integer (`11`–`20`, default `13`)
-- `apiBaseUrl`: base URL ending with or without `/v1` (Swift normalizes so both `http://localhost:11434/v1` and `http://localhost:11434` hit `<base>/chat/completions` or `<base>/v1/chat/completions` cleanly)
+- `apiBaseUrl`: empty by default. Accepts an API root such as `https://api.openai.com/v1`, `https://generativelanguage.googleapis.com/v1beta/openai` or `http://localhost:11434/v1`, or a full `…/chat/completions` endpoint (e.g. `https://api.perplexity.ai/chat/completions`). Swift appends `/chat/completions` to a versioned root, `/v1/chat/completions` to a bare host.
 
 #### 13) `getSettings`
 - **JS → Swift (`type: "getSettings"`):** `{}`
 - **Swift → JS (`type: "settings"`):** Returns the Settings Schema object above.
 
 #### 14) `saveSettings`
-Merges or replaces persisted settings in `~/.optimize/settings.json`.
+Merges or replaces persisted settings in `~/.lattice/settings.json`.
 - **JS → Swift (`type: "saveSettings"`):** Partial or full Settings Schema object (e.g. `{ "apiBaseUrl": "...", "model": "...", "apiKey": "...", "theme": "light", "fontSize": 14 }`).
 - **Swift → JS (`type: "settings"`):** Returns the full updated Settings Schema object.
+
+#### 15) `listModels`
+Lists the model ids the configured base URL exposes (`GET <base>/models`), so the Settings model field stays current instead of hard-coding model names.
+- **JS → Swift (`type: "listModels"`):** `{}`
+- **Swift → JS (`type: "models"`):**
+  ```json
+  {
+    "models": ["gpt-4o-mini", "gpt-4o", "o4-mini"]
+  }
+  ```
+  Answers with `ok: false` when no base URL is set or the endpoint rejects the request.
 
 ---
 
 ### 2.6 Optional Native Menu Events (Swift → JS)
 
 If macOS menu bar items trigger UI actions, Swift emits unsolicited events with `id: null`:
-- `type: "menuAction"`, `payload: { "action": "openFolder" | "newChat" | "openSettings" | "toggleFiles" | "toggleOutput" | "commandPalette" | "saveFile" | "runApp" }`
+- `type: "menuAction"`, `payload: { "action": "openFolder" | "newFile" | "openSettings" | "toggleFiles" | "toggleOutput" | "toggleAI" | "commandPalette" | "saveFile" | "runApp" }`

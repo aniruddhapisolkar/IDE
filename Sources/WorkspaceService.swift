@@ -14,8 +14,8 @@ final class WorkspaceService: @unchecked Sendable {
     private var activeRunId: String?
     private var activeRunStopped = false
     private var runCounter = 0
-    private let runnerQueue = DispatchQueue(label: "dev.optimize.runner", qos: .userInitiated)
-    private let fsQueue = DispatchQueue(label: "dev.optimize.fs", qos: .userInitiated)
+    private let runnerQueue = DispatchQueue(label: "dev.lattice.runner", qos: .userInitiated)
+    private let fsQueue = DispatchQueue(label: "dev.lattice.fs", qos: .userInitiated)
 
     var activeRootPath: String? {
         stateLock.lock()
@@ -36,7 +36,7 @@ final class WorkspaceService: @unchecked Sendable {
         let url = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath()
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
-            throw NSError(domain: "OptimizeWorkspace", code: 404, userInfo: [
+            throw NSError(domain: "LatticeWorkspace", code: 404, userInfo: [
                 NSLocalizedDescriptionKey: "Folder does not exist: \(path)"
             ])
         }
@@ -51,7 +51,7 @@ final class WorkspaceService: @unchecked Sendable {
         stateLock.unlock()
 
         guard let rootURL = root else {
-            throw NSError(domain: "OptimizeWorkspace", code: 400, userInfo: [
+            throw NSError(domain: "LatticeWorkspace", code: 400, userInfo: [
                 NSLocalizedDescriptionKey: "No workspace folder is currently open."
             ])
         }
@@ -72,7 +72,7 @@ final class WorkspaceService: @unchecked Sendable {
         let targetPath = resolved.path
 
         guard targetPath == rootPath || targetPath.hasPrefix(rootPath == "/" ? "/" : rootPath + "/") else {
-            throw NSError(domain: "OptimizeWorkspace", code: 403, userInfo: [
+            throw NSError(domain: "LatticeWorkspace", code: 403, userInfo: [
                 NSLocalizedDescriptionKey: "Access denied: path is outside the active workspace."
             ])
         }
@@ -138,7 +138,7 @@ final class WorkspaceService: @unchecked Sendable {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
         panel.prompt = "Open"
-        panel.message = "Choose a workspace folder for Optimize"
+        panel.message = "Choose a workspace folder for Lattice"
         if let current = activeRootPath {
             panel.directoryURL = URL(fileURLWithPath: current)
         }
@@ -178,7 +178,7 @@ final class WorkspaceService: @unchecked Sendable {
                 let resolved = try self.resolveSafePath(targetPath)
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: resolved.url.path, isDirectory: &isDir), isDir.boolValue else {
-                    throw NSError(domain: "OptimizeWorkspace", code: 404, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 404, userInfo: [
                         NSLocalizedDescriptionKey: "Directory not found: \(resolved.relativePath)"
                     ])
                 }
@@ -300,7 +300,7 @@ final class WorkspaceService: @unchecked Sendable {
                 let resolved = try self.resolveSafePath(path)
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: resolved.url.path, isDirectory: &isDir), !isDir.boolValue else {
-                    throw NSError(domain: "OptimizeWorkspace", code: 404, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 404, userInfo: [
                         NSLocalizedDescriptionKey: "File not found: \(path)"
                     ])
                 }
@@ -362,7 +362,7 @@ final class WorkspaceService: @unchecked Sendable {
                 let parent = resolved.url.deletingLastPathComponent()
                 try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
                 guard let data = content.data(using: .utf8) else {
-                    throw NSError(domain: "OptimizeWorkspace", code: 400, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 400, userInfo: [
                         NSLocalizedDescriptionKey: "Failed to encode content as UTF-8."
                     ])
                 }
@@ -384,7 +384,7 @@ final class WorkspaceService: @unchecked Sendable {
             do {
                 let resolved = try self.resolveSafePath(path)
                 if FileManager.default.fileExists(atPath: resolved.url.path) {
-                    throw NSError(domain: "OptimizeWorkspace", code: 409, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 409, userInfo: [
                         NSLocalizedDescriptionKey: "Path already exists: \(resolved.relativePath)"
                     ])
                 }
@@ -408,7 +408,7 @@ final class WorkspaceService: @unchecked Sendable {
             do {
                 let resolved = try self.resolveSafePath(path)
                 if FileManager.default.fileExists(atPath: resolved.url.path) {
-                    throw NSError(domain: "OptimizeWorkspace", code: 409, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 409, userInfo: [
                         NSLocalizedDescriptionKey: "Path already exists: \(resolved.relativePath)"
                     ])
                 }
@@ -430,17 +430,17 @@ final class WorkspaceService: @unchecked Sendable {
                 let src = try self.resolveSafePath(path)
                 let dst = try self.resolveSafePath(newPath)
                 guard FileManager.default.fileExists(atPath: src.url.path) else {
-                    throw NSError(domain: "OptimizeWorkspace", code: 404, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 404, userInfo: [
                         NSLocalizedDescriptionKey: "Source path not found: \(src.relativePath)"
                     ])
                 }
                 if src.url.path == src.root.path {
-                    throw NSError(domain: "OptimizeWorkspace", code: 403, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 403, userInfo: [
                         NSLocalizedDescriptionKey: "Cannot rename workspace root."
                     ])
                 }
                 if FileManager.default.fileExists(atPath: dst.url.path) {
-                    throw NSError(domain: "OptimizeWorkspace", code: 409, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 409, userInfo: [
                         NSLocalizedDescriptionKey: "Destination already exists: \(dst.relativePath)"
                     ])
                 }
@@ -463,12 +463,12 @@ final class WorkspaceService: @unchecked Sendable {
             do {
                 let resolved = try self.resolveSafePath(path)
                 if resolved.url.path == resolved.root.path {
-                    throw NSError(domain: "OptimizeWorkspace", code: 403, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 403, userInfo: [
                         NSLocalizedDescriptionKey: "Cannot trash the active workspace root."
                     ])
                 }
                 guard FileManager.default.fileExists(atPath: resolved.url.path) else {
-                    throw NSError(domain: "OptimizeWorkspace", code: 404, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 404, userInfo: [
                         NSLocalizedDescriptionKey: "Path not found: \(resolved.relativePath)"
                     ])
                 }
@@ -515,7 +515,7 @@ final class WorkspaceService: @unchecked Sendable {
                     includingPropertiesForKeys: keys,
                     options: []
                 ) else {
-                    throw NSError(domain: "OptimizeWorkspace", code: 500, userInfo: [
+                    throw NSError(domain: "LatticeWorkspace", code: 500, userInfo: [
                         NSLocalizedDescriptionKey: "Unable to enumerate directory."
                     ])
                 }
@@ -620,7 +620,7 @@ final class WorkspaceService: @unchecked Sendable {
     ) {
         let trimmedCmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedCmd.isEmpty else {
-            onError(NSError(domain: "OptimizeRunner", code: 400, userInfo: [
+            onError(NSError(domain: "LatticeRunner", code: 400, userInfo: [
                 NSLocalizedDescriptionKey: "Command cannot be empty."
             ]))
             return
@@ -642,7 +642,7 @@ final class WorkspaceService: @unchecked Sendable {
                 if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir), isDir.boolValue {
                     workingDir = expanded
                 } else {
-                    onError(NSError(domain: "OptimizeRunner", code: 404, userInfo: [
+                    onError(NSError(domain: "LatticeRunner", code: 404, userInfo: [
                         NSLocalizedDescriptionKey: "Working directory does not exist: \(cwd)"
                     ]))
                     return

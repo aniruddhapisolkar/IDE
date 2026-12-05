@@ -5,23 +5,23 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Optimize</string>
+    <string>Lattice</string>
     <key>CFBundleExecutable</key>
-    <string>Optimize</string>
+    <string>Lattice</string>
     <key>CFBundleIconFile</key>
-    <string>Optimize.icns</string>
+    <string>Lattice.icns</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.optimize.app</string>
+    <string>dev.lattice.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Optimize</string>
+    <string>Lattice</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>2.0.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>

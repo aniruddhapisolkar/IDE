@@ -1,6 +1,7 @@
-Optimize.app/
+Lattice.app/
+.dmg-stage/
 .DS_Store
 *.swp
 *.tmp
-scripts/Optimize.iconset/
-scripts/Optimize_1024.png
+scripts/Lattice.iconset/
+scripts/Lattice_1024.png

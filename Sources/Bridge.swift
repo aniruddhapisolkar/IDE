@@ -14,7 +14,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "optimize",
+        guard message.name == "lattice",
               let body = message.body as? [String: Any],
               let type = body["type"] as? String else {
             return
@@ -68,7 +68,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 
     private func evalEnvelopeJSON(_ json: String) {
         guard let webView else { return }
-        let script = "if (typeof window.optimizeReceive === 'function') { window.optimizeReceive(\(json)); }"
+        let script = "if (typeof window.latticeReceive === 'function') { window.latticeReceive(\(json)); }"
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
@@ -83,6 +83,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 
     func emitMenuAction(_ action: String) {
         sendToJS(id: nil, type: "menuAction", ok: true, payload: ["action": action])
+    }
+
+    private func replyAIDisabled(id: String, type: String) {
+        sendToJS(id: id, type: type, ok: false, payload: [:], error: "AI features are off. Enable them in Settings (⌘,).")
     }
 
     // MARK: - Message Router
@@ -231,6 +235,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
 
         case "sendChat":
+            guard aiClient.loadSettings().aiEnabled else {
+                replyAIDisabled(id: id, type: "chatError")
+                return
+            }
             let chatId = payload["chatId"] as? String
             let message = payload["message"] as? String ?? ""
             let model = payload["model"] as? String
@@ -293,6 +301,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             )
 
         case "stopChat":
+            guard aiClient.loadSettings().aiEnabled else {
+                replyAIDisabled(id: id, type: "chatStopped")
+                return
+            }
             let chatId = payload["chatId"] as? String
             aiClient.stopChat(chatId: chatId) { [weak self] stoppedChatId in
                 DispatchQueue.main.async {
@@ -304,6 +316,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
 
         case "listChats":
+            guard aiClient.loadSettings().aiEnabled else {
+                replyAIDisabled(id: id, type: "chatsList")
+                return
+            }
             let folder = payload["folder"] as? String
             aiClient.listChats(folder: folder) { [weak self] result in
                 DispatchQueue.main.async {
@@ -318,15 +334,33 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
 
         case "loadChat":
+            guard aiClient.loadSettings().aiEnabled else {
+                replyAIDisabled(id: id, type: "chatLoaded")
+                return
+            }
             let chatId = payload["chatId"] as? String ?? ""
             aiClient.loadChat(chatId: chatId) { [weak self] result in
                 self?.replyAsync(id: id, type: "chatLoaded", result: result)
             }
 
         case "deleteChat":
+            guard aiClient.loadSettings().aiEnabled else {
+                replyAIDisabled(id: id, type: "chatDeleted")
+                return
+            }
             let chatId = payload["chatId"] as? String ?? ""
             aiClient.deleteChat(chatId: chatId) { [weak self] result in
                 self?.replyAsync(id: id, type: "chatDeleted", result: result)
+            }
+
+        case "listModels":
+            aiClient.listModels { [weak self] result in
+                switch result {
+                case .success(let models):
+                    self?.sendToJS(id: id, type: "models", ok: true, payload: ["models": models])
+                case .failure(let error):
+                    self?.sendToJS(id: id, type: "models", ok: false, payload: [:], error: error.localizedDescription)
+                }
             }
 
         case "getSettings":
@@ -349,13 +383,15 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         onThemeChanged?(settings.theme)
         sendToJS(id: id, type: "settings", ok: true, payload: settings.toDictionary())
 
-        aiClient.listChats(folder: nil) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if case .success(let chats) = result {
-                    self.sendToJS(id: nil, type: "chatsList", ok: true, payload: ["chats": chats])
-                } else {
-                    self.sendToJS(id: nil, type: "chatsList", ok: true, payload: ["chats": []])
+        if settings.aiEnabled {
+            aiClient.listChats(folder: nil) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if case .success(let chats) = result {
+                        self.sendToJS(id: nil, type: "chatsList", ok: true, payload: ["chats": chats])
+                    } else {
+                        self.sendToJS(id: nil, type: "chatsList", ok: true, payload: ["chats": []])
+                    }
                 }
             }
         }
