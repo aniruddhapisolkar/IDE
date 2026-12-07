@@ -5,7 +5,7 @@ A minimal, zero-dependency native macOS code editor built with pure **Swift + Ap
 - **Editor first.** Files open in the main pane at full width — no split view, no chat column to work around. The file tree, editor, search, quick open (`⌘K`) and command runner are the whole app.
 - **AI is opt-in.** Fresh installs start with AI integrations **off**: no assistant pane, no composer, no model calls. Turn it on in Settings when you want it, and the editor stays the primary surface.
 - **Any provider.** Presets for OpenRouter, OpenAI, Anthropic, Google Gemini, OpenCode, Groq, Mistral, DeepSeek, xAI, Together, Fireworks, Cerebras, Perplexity, Cohere and local servers ([redacted], LM Studio, llama.cpp, vLLM) — plus a custom option for any other OpenAI-compatible endpoint, including providers added later. *Load models* pulls the live model list from the endpoint.
-- **Zero external dependencies:** only Apple system frameworks (`Cocoa`, `WebKit`, `Foundation`); no npm packages, bundlers or third-party Swift crates.
+- **Zero external dependencies:** only Apple system frameworks (`Cocoa`, `WebKit`, `Foundation`); no npm packages, bundlers or third-party Swift crates. Syntax highlighting is [Shiki](https://shiki.style/), vendored as a single JS bundle that ships inside the app — nothing is fetched at runtime.
 - **Calm dark & light workspace:** flat `#161618` canvas with `1px` hairlines, a custom draggable 36pt titlebar and crisp inline SVG icons.
 
 ---
@@ -76,11 +76,20 @@ Lattice/
 ├── Resources/
 │   ├── Lattice.icns      # Black tile, white lattice app icon
 │   └── ui/               # Vanilla HTML/CSS/JS frontend (index.html, styles.css, icons.js, app.js)
+│       └── shiki/        # Vendored Shiki highlighter bundle (see scripts/vendor_shiki.sh)
 ├── scripts/
 │   ├── make_icon.py      # Icon generator (writes Lattice.icns)
-│   └── make_dmg.sh       # Build + package Lattice.dmg
+│   ├── make_dmg.sh       # Build + package Lattice.dmg
+│   ├── shiki-entry.js    # Language/theme set the Shiki bundle is built from
+│   └── vendor_shiki.sh   # Rebuilds Resources/ui/shiki/shiki.js (needs node + network)
 ├── Info.plist            # Bundle metadata (dev.lattice.app, macOS 13.0+)
 ├── CONTRACT.md           # Swift <-> JS WKScriptMessageHandler protocol
 ├── build.sh              # Compiles Sources/*.swift into Lattice.app
 └── Lattice.dmg           # Packaged macOS disk image
 ```
+
+### Syntax Highlighting
+
+Every open file is highlighted with Shiki (TextMate grammars, `github-dark` / `github-light` to match the app theme). The language comes from the file extension; anything unrecognised, binary, or over 1 MB renders as plain text. Files over ~1 MB stay plain to keep typing responsive.
+
+Adding a language: import it in `scripts/shiki-entry.js`, add it to the `langs` array, map its extension in `EXT_LANG` (`Resources/ui/app.js`), then run `./scripts/vendor_shiki.sh`.

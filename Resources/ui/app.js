@@ -89,6 +89,9 @@
   let filterTimer = null;
   let gutterTimer = null;
   let gutterLines = 0;
+  let highlightTimer = null;
+  let highlightedKey = '';
+  let shiki = null;
   let outputRaf = 0;
   let aiRaf = 0;
 
@@ -126,6 +129,8 @@
     btnCloseFile: $('btn-close-file'),
     editorBody: $('editor-body'),
     editorGutter: $('editor-gutter'),
+    editorCode: $('editor-code'),
+    editorHighlight: $('editor-highlight'),
     editorTextarea: $('editor-textarea'),
     editorPreview: $('editor-preview'),
     emptyState: $('empty-state'),
@@ -576,6 +581,7 @@
     dom.themeLight.classList.toggle('active', theme === 'light');
     dom.settingFontSize.value = String(fontSize);
     dom.settingFontSizeVal.textContent = fontSize + 'px';
+    scheduleHighlight();
   }
 
   function applyAIVisibility() {
@@ -1025,6 +1031,75 @@
   // ---------------------------------------------------------------------------
   // 7. Editor
   // ---------------------------------------------------------------------------
+  // Syntax highlighting (Shiki, vendored in Resources/ui/shiki). Files resolve to
+  // a grammar by extension; unknown files fall back to plain text so the layer
+  // still lines up with the caret in the textarea.
+  const EXT_LANG = {
+    js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'jsx',
+    ts: 'typescript', tsx: 'tsx',
+    json: 'json', jsonc: 'jsonc',
+    html: 'html', htm: 'html', vue: 'html',
+    css: 'css', scss: 'scss', less: 'less',
+    md: 'markdown', markdown: 'markdown',
+    py: 'python', swift: 'swift', sh: 'bash', bash: 'bash', zsh: 'bash',
+    go: 'go', rs: 'rust', java: 'java', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp',
+    hpp: 'cpp', cs: 'csharp', rb: 'ruby', php: 'php', kt: 'kotlin', kts: 'kotlin',
+    sql: 'sql', xml: 'xml', svg: 'xml', diff: 'diff', patch: 'diff',
+    toml: 'toml', ini: 'ini', yml: 'yaml', yaml: 'yaml', lua: 'lua'
+  };
+  // shortcut: whole-file highlighting is debounced and capped, so pasting a
+  // huge file past this size renders plain until the file is small again.
+  const HIGHLIGHT_LIMIT = 1000000;
+
+  function langForFile(name) {
+    const lower = (name || '').toLowerCase();
+    if (lower === 'dockerfile') return 'dockerfile';
+    const dot = lower.lastIndexOf('.');
+    return dot < 0 ? '' : (EXT_LANG[lower.slice(dot + 1)] || '');
+  }
+
+  // shiki.js sets window.shikiReady to a promise once grammars are compiled.
+  function initShiki() {
+    if (!window.shikiReady) return;
+    window.shikiReady.then(
+      (api) => { shiki = api; highlightedKey = ''; updateHighlight(); },
+      () => { shiki = null; }
+    );
+  }
+
+  function updateHighlight() {
+    const layer = dom.editorHighlight;
+    const f = state.openFile;
+    if (!layer || !f || f.isBinary || f.previewMd) return;
+    const dark = state.settings.theme !== 'light';
+    const key = f.path + (dark ? '|dark|' : '|light|') + f.content;
+    if (key === highlightedKey) return;
+    highlightedKey = key;
+    const code = f.content;
+    const lang = langForFile(f.name);
+    if (!shiki || !lang || code.length > HIGHLIGHT_LIMIT) {
+      layer.textContent = code;
+      return;
+    }
+    try {
+      layer.innerHTML = shiki.codeToHtml(code, lang, dark);
+    } catch (err) {
+      layer.textContent = code;
+    }
+  }
+
+  function scheduleHighlight() {
+    clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(updateHighlight, 120);
+  }
+
+  function syncHighlightScroll() {
+    if (dom.editorHighlight) {
+      dom.editorHighlight.scrollTop = dom.editorTextarea.scrollTop;
+      dom.editorHighlight.scrollLeft = dom.editorTextarea.scrollLeft;
+    }
+  }
+
   function openFilePath(path, line) {
     if (!path) return;
     sendToSwift('readFile', { path }, (msg) => {
@@ -1095,6 +1170,7 @@
 
     if (f.isBinary) {
       dom.editorGutter.classList.add('hidden');
+      dom.editorHighlight.classList.add('hidden');
       dom.editorTextarea.classList.add('hidden');
       dom.editorPreview.classList.remove('hidden');
       dom.editorPreview.innerHTML = '<p style="color:var(--muted)">Binary file — cannot be edited here.</p>';
@@ -1103,6 +1179,7 @@
 
     if (f.previewMd) {
       dom.editorGutter.classList.add('hidden');
+      dom.editorHighlight.classList.add('hidden');
       dom.editorTextarea.classList.add('hidden');
       dom.editorPreview.classList.remove('hidden');
       dom.editorPreview.innerHTML = renderMarkdown(f.content);
@@ -1111,6 +1188,7 @@
 
     dom.editorPreview.classList.add('hidden');
     dom.editorGutter.classList.remove('hidden');
+    dom.editorHighlight.classList.remove('hidden');
     dom.editorTextarea.classList.remove('hidden');
     dom.editorTextarea.readOnly = Boolean(f.truncated);
     if (dom.editorTextarea.value !== f.content) {
@@ -1118,6 +1196,7 @@
       gutterLines = -1;
     }
     updateGutter();
+    updateHighlight();
   }
 
   function updateGutter() {
@@ -2123,10 +2202,12 @@
       if (!state.openFile) return;
       state.openFile.content = dom.editorTextarea.value;
       scheduleGutter();
+      scheduleHighlight();
       dom.editorDirty.classList.toggle('hidden', state.openFile.content === state.openFile.savedContent);
     });
     dom.editorTextarea.addEventListener('scroll', () => {
       dom.editorGutter.scrollTop = dom.editorTextarea.scrollTop;
+      syncHighlightScroll();
     });
     dom.editorTextarea.addEventListener('keydown', (e) => {
       if (e.key !== 'Tab') return;
@@ -2139,6 +2220,7 @@
       if (state.openFile) {
         state.openFile.content = ta.value;
         scheduleGutter();
+        scheduleHighlight();
         dom.editorDirty.classList.toggle('hidden', state.openFile.content === state.openFile.savedContent);
       }
     });
@@ -2307,6 +2389,7 @@
     if (window.LatticeIcons) window.LatticeIcons.hydrateIcons(document);
     fillProviderSelect();
     applyTheme();
+    initShiki();
     renderEditor();
     renderAI();
     renderTree();
