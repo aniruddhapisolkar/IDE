@@ -22,11 +22,17 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$UI_DEST_DIR"
 
 echo "==> Compiling Swift sources (${#SWIFT_FILES[@]} files)..."
-swiftc -O \
+# -Osize + strip: smallest binary for a UI-bound editor (no CPU-bound loops
+# where -O would win). Strip runs before codesigning below.
+swiftc -Osize \
     -framework Cocoa \
     -framework WebKit \
     -o "$MACOS_DIR/Lattice" \
     "${SWIFT_FILES[@]}"
+
+if command -v strip >/dev/null 2>&1; then
+    strip "$MACOS_DIR/Lattice" 2>/dev/null || true
+fi
 
 echo "==> Copying Info.plist and resources..."
 cp "$ROOT_DIR/Info.plist" "$CONTENTS_DIR/Info.plist"

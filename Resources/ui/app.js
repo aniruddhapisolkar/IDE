@@ -91,7 +91,6 @@
   let gutterLines = 0;
   let highlightTimer = null;
   let highlightedKey = '';
-  let shiki = null;
   let outputRaf = 0;
   let aiRaf = 0;
 
@@ -1031,58 +1030,156 @@
   // ---------------------------------------------------------------------------
   // 7. Editor
   // ---------------------------------------------------------------------------
-  // Syntax highlighting (Shiki, vendored in Resources/ui/shiki). Files resolve to
-  // a grammar by extension; unknown files fall back to plain text so the layer
-  // still lines up with the caret in the textarea.
-  const EXT_LANG = {
-    js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'jsx',
-    ts: 'typescript', tsx: 'tsx',
-    json: 'json', jsonc: 'jsonc',
-    html: 'html', htm: 'html', vue: 'html',
-    css: 'css', scss: 'scss', less: 'less',
-    md: 'markdown', markdown: 'markdown',
-    py: 'python', swift: 'swift', sh: 'bash', bash: 'bash', zsh: 'bash',
-    go: 'go', rs: 'rust', java: 'java', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp',
-    hpp: 'cpp', cs: 'csharp', rb: 'ruby', php: 'php', kt: 'kotlin', kts: 'kotlin',
-    sql: 'sql', xml: 'xml', svg: 'xml', diff: 'diff', patch: 'diff',
-    toml: 'toml', ini: 'ini', yml: 'yaml', yaml: 'yaml', lua: 'lua'
-  };
+  // Syntax highlighting: a tiny built-in tokenizer. No vendored bundle, no
+  // WASM grammar engine, nothing fetched at runtime. One regex pass colors
+  // comments, strings, numbers, keywords, calls and Capitalized types;
+  // token colors live in CSS (tok-* classes), so a theme switch recolors
+  // instantly with no re-tokenizing. Comment syntax follows the file
+  // family, so `#fff` in CSS is a color, not a Python comment.
   // shortcut: whole-file highlighting is debounced and capped, so pasting a
   // huge file past this size renders plain until the file is small again.
   const HIGHLIGHT_LIMIT = 1000000;
 
-  function langForFile(name) {
+  const KEYWORD_WORDS =
+    'and as async await begin bool break case catch char class const continue def default defer delete del do double else ' +
+    'elif elsif end enum except export extends extern fallthrough false finally float fn for foreach from func function ' +
+    'global go guard if impl implements import in indirect instanceof int interface internal is lambda lazy let local long ' +
+    'loop match module mut namespace new nil nonlocal not null object of or out override package pass private protected ' +
+    'protocol pub public range ref repeat rescue return sealed signed static string struct super switch then this throw ' +
+    'throws trait true try type typealias typeof undefined unless unsafe until use using var virtual void volatile when ' +
+    'while with yield echo include require sizeof True False None Self self';
+  const KEYWORDS = new Set(KEYWORD_WORDS.split(' '));
+  const SQL_KEYWORDS = new Set((KEYWORD_WORDS + ' select insert update delete from where join inner left right outer full ' +
+    'cross group order by limit offset having union intersect except distinct into create table drop alter index view ' +
+    'primary key foreign references constraint unique between like exists asc desc top window over partition returning ' +
+    'truncate explain analyze values on').split(' '));
+
+  const HASH_EXTS = new Set(['py', 'rb', 'sh', 'bash', 'zsh', 'pl', 'pm', 'r', 'jl', 'yaml', 'yml', 'toml', 'ps1', 'psm1']);
+  const SLASH_EXTS = new Set(['js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'mts', 'cts', 'json', 'jsonc', 'swift', 'go', 'rs',
+    'java', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hh', 'cs', 'php', 'kt', 'kts', 'scala', 'sc', 'dart', 'groovy', 'gradle',
+    'diff', 'patch', 'vue']);
+
+  function familyForFile(name) {
     const lower = (name || '').toLowerCase();
-    if (lower === 'dockerfile') return 'dockerfile';
+    if (lower === 'dockerfile' || lower === 'makefile') return 'hash';
     const dot = lower.lastIndexOf('.');
-    return dot < 0 ? '' : (EXT_LANG[lower.slice(dot + 1)] || '');
+    if (dot < 0) return '';
+    const ext = lower.slice(dot + 1);
+    if (HASH_EXTS.has(ext)) return 'hash';
+    if (SLASH_EXTS.has(ext)) return ext === 'vue' ? 'markup' : 'slash';
+    if (ext === 'ini') return 'ini';
+    if (ext === 'css') return 'css';
+    if (ext === 'scss' || ext === 'less') return 'slashcss';
+    if (ext === 'md' || ext === 'markdown') return 'md';
+    if (ext === 'html' || ext === 'htm' || ext === 'xml' || ext === 'svg') return 'markup';
+    if (ext === 'sql') return 'sql';
+    if (ext === 'lua') return 'lua';
+    if (ext === 'hs' || ext === 'lhs') return 'dash';
+    return '';
   }
 
-  // shiki.js sets window.shikiReady to a promise once grammars are compiled.
-  function initShiki() {
-    if (!window.shikiReady) return;
-    window.shikiReady.then(
-      (api) => { shiki = api; highlightedKey = ''; updateHighlight(); },
-      () => { shiki = null; }
-    );
+  // One capturing group per piece; the group index picks the token class.
+  const TOK = {
+    comBlock: String.raw`(\/\*[\s\S]*?(?:\*\/|(?![\s\S])))`,
+    comHtml: String.raw`(<!--[\s\S]*?(?:-->|(?![\s\S])))`,
+    comSlash: String.raw`(\/\/[^\n]*)`,
+    comHash: String.raw`(#[^\n]*)`,
+    comDash: String.raw`(--[^\n]*)`,
+    comLua: String.raw`(--\[\[[\s\S]*?(?:\]\]|(?![\s\S]))|--[^\n]*)`,
+    comBrace: String.raw`(\{-[\s\S]*?(?:-\}|(?![\s\S]))|--[^\n]*)`,
+    comIni: String.raw`((?:#[^\n]*|;[^\n]*))`,
+    str: '(' + String.raw`"""[\s\S]*?(?:"""|(?![\s\S]))|'''[\s\S]*?(?:'''|(?![\s\S]))|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60` + ')',
+    strLua: String.raw`(\[\[[\s\S]*?(?:\]\]|(?![\s\S])))`,
+    codeSpan: String.raw`(\x60[^\n\x60]*\x60)`,
+    num: String.raw`(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)[fFlLuU]*\b)`,
+    hex: String.raw`(#[\da-fA-F]{3,8}\b)`,
+    tag: String.raw`(<\/?[A-Za-z][\w-]*)`,
+    heading: String.raw`(^#{1,6}[^\n]*)`,
+    iniSection: String.raw`(^\[[^\]\n]*\])`,
+    word: String.raw`([A-Za-z_$][\w$]*)`
+  };
+
+  const FAMILIES = {
+    slash: [['tok-com', TOK.comBlock], ['tok-com', TOK.comSlash], ['tok-str', TOK.str], ['tok-num', TOK.num], ['word', TOK.word]],
+    slashcss: [['tok-com', TOK.comBlock], ['tok-com', TOK.comSlash], ['tok-str', TOK.str], ['tok-num', TOK.hex], ['tok-num', TOK.num], ['word', TOK.word]],
+    css: [['tok-com', TOK.comBlock], ['tok-str', TOK.str], ['tok-num', TOK.hex], ['tok-num', TOK.num]],
+    hash: [['tok-com', TOK.comHash], ['tok-str', TOK.str], ['tok-num', TOK.num], ['word', TOK.word]],
+    sql: [['tok-com', TOK.comBlock], ['tok-com', TOK.comDash], ['tok-str', TOK.str], ['tok-num', TOK.num], ['word', TOK.word]],
+    lua: [['tok-com', TOK.comLua], ['tok-str', TOK.strLua], ['tok-str', TOK.str], ['tok-num', TOK.num], ['word', TOK.word]],
+    dash: [['tok-com', TOK.comBrace], ['tok-str', TOK.str], ['tok-num', TOK.num], ['word', TOK.word]],
+    ini: [['tok-com', TOK.comIni], ['tok-kw', TOK.iniSection], ['tok-str', TOK.str], ['tok-num', TOK.num]],
+    markup: [['tok-com', TOK.comHtml], ['tok-kw', TOK.tag], ['tok-str', TOK.str]],
+    md: [['tok-kw', TOK.heading], ['tok-str', TOK.codeSpan]]
+  };
+  const highlightRes = {};
+
+  function highlightRegex(family) {
+    let re = highlightRes[family];
+    if (!re) {
+      re = new RegExp(FAMILIES[family].map((p) => p[1]).join('|'), 'gm');
+      highlightRes[family] = re;
+    }
+    return re;
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function classifyWord(word, family, code, end) {
+    const kw = family === 'sql' ? SQL_KEYWORDS : KEYWORDS;
+    if (kw.has(word)) return 'tok-kw';
+    // ALL-CAPS spellings of keywords (SELECT, TRUE) stay keywords, while a
+    // Capitalized name (String, Int) is a type, not its lowercase keyword.
+    if (word.length > 1 && word === word.toUpperCase() && kw.has(word.toLowerCase())) return 'tok-kw';
+    const c = word.charCodeAt(0);
+    if (c >= 65 && c <= 90) return code.charAt(end) === '(' ? 'tok-fn' : 'tok-typ';
+    if (kw.has(word.toLowerCase())) return 'tok-kw';
+    if (code.charAt(end) === '(') return 'tok-fn';
+    return null;
+  }
+
+  function highlightCode(code, family) {
+    const parts = FAMILIES[family];
+    const re = highlightRegex(family);
+    re.lastIndex = 0;
+    let out = '';
+    let last = 0;
+    let m;
+    while ((m = re.exec(code)) !== null) {
+      if (m.index > last) out += escapeHtml(code.slice(last, m.index));
+      let cls = null;
+      for (let i = 0; i < parts.length; i++) {
+        if (m[i + 1] !== undefined) { cls = parts[i][0]; break; }
+      }
+      const text = m[0];
+      if (cls === 'word') cls = classifyWord(text, family, code, m.index + text.length);
+      out += cls
+        ? '<span class="' + cls + '">' + escapeHtml(text) + '</span>'
+        : escapeHtml(text);
+      last = m.index + text.length;
+      if (text.length === 0) re.lastIndex++;
+    }
+    if (last < code.length) out += escapeHtml(code.slice(last));
+    if (code.endsWith('\n')) out += ' ';
+    return out;
   }
 
   function updateHighlight() {
     const layer = dom.editorHighlight;
     const f = state.openFile;
     if (!layer || !f || f.isBinary || f.previewMd) return;
-    const dark = state.settings.theme !== 'light';
-    const key = f.path + (dark ? '|dark|' : '|light|') + f.content;
+    const key = f.path + '|' + f.content;
     if (key === highlightedKey) return;
     highlightedKey = key;
     const code = f.content;
-    const lang = langForFile(f.name);
-    if (!shiki || !lang || code.length > HIGHLIGHT_LIMIT) {
+    const family = familyForFile(f.name);
+    if (!family || code.length > HIGHLIGHT_LIMIT) {
       layer.textContent = code;
       return;
     }
     try {
-      layer.innerHTML = shiki.codeToHtml(code, lang, dark);
+      layer.innerHTML = highlightCode(code, family);
     } catch (err) {
       layer.textContent = code;
     }
@@ -2389,7 +2486,6 @@
     if (window.LatticeIcons) window.LatticeIcons.hydrateIcons(document);
     fillProviderSelect();
     applyTheme();
-    initShiki();
     renderEditor();
     renderAI();
     renderTree();

@@ -77,7 +77,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
-        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
 
         let wv = WKWebView(frame: window.contentView?.bounds ?? .zero, configuration: config)
         wv.autoresizingMask = [.width, .height]
