@@ -22,11 +22,14 @@ BACKGROUND = (9, 9, 11, 255)
 RIM = (52, 52, 58, 255)
 LATTICE = (246, 246, 248, 255)
 
-# Zoomed-in crop of the lattice: a few thick slats instead of a fence.
-# PHASE shifts the pattern so a diamond lands in the center of the tile.
-STEP = 840
-WIDTH = 180
-PHASE = 210
+# Lattice inside the tile with clear padding on every side, clipped to a
+# near-square inner window so the pattern edges stay neat half-diamonds.
+# PHASE (half a step) centers a diamond column on the middle of the window.
+INSET = 260
+INNER_RADIUS = 90
+STEP = 294
+WIDTH = 54
+PHASE = 147
 
 # (PNG name, pixel size, ICNS chunk type)
 ICON_SPECS = [
@@ -50,16 +53,18 @@ def render_master() -> Image.Image:
     box = [PAD, PAD, SIZE - PAD, SIZE - PAD]
     draw.rounded_rectangle(box, radius=RADIUS, fill=BACKGROUND)
 
-    # Diagonal slats clipped to the tile: a cropped, sparse lattice.
-    # Composite (not paste) so the black tile stays opaque under the slats.
+    # Diagonal slats clipped to the inner window, not the tile edge: the
+    # lattice sits inside a padded frame. Composite (not paste) so the
+    # black tile stays opaque under the slats.
     lattice = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     slats = ImageDraw.Draw(lattice)
     for offset in range(-SIZE + PHASE, SIZE * 2, STEP):
         slats.line([(offset, 0), (offset + SIZE, SIZE)], fill=LATTICE, width=WIDTH)
         slats.line([(offset, 0), (offset - SIZE, SIZE)], fill=LATTICE, width=WIDTH)
 
+    inner_box = [PAD + INSET, PAD + INSET, SIZE - PAD - INSET, SIZE - PAD - INSET]
     mask = Image.new("L", (SIZE, SIZE), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(box, radius=RADIUS, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle(inner_box, radius=INNER_RADIUS, fill=255)
     clipped = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     clipped.paste(lattice, (0, 0), mask)
     img.alpha_composite(clipped)
