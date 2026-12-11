@@ -22,6 +22,12 @@ BACKGROUND = (9, 9, 11, 255)
 RIM = (52, 52, 58, 255)
 LATTICE = (246, 246, 248, 255)
 
+# Zoomed-in crop of the lattice: a few thick slats instead of a fence.
+# PHASE shifts the pattern so a diamond lands in the center of the tile.
+STEP = 840
+WIDTH = 180
+PHASE = 210
+
 # (PNG name, pixel size, ICNS chunk type)
 ICON_SPECS = [
     ("icon_16x16.png", 16, "icp4"),
@@ -44,20 +50,21 @@ def render_master() -> Image.Image:
     box = [PAD, PAD, SIZE - PAD, SIZE - PAD]
     draw.rounded_rectangle(box, radius=RADIUS, fill=BACKGROUND)
 
-    # Diagonal slats, clipped to the icon tile: a simple woven lattice.
+    # Diagonal slats clipped to the tile: a cropped, sparse lattice.
+    # Composite (not paste) so the black tile stays opaque under the slats.
     lattice = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     slats = ImageDraw.Draw(lattice)
-    step = 280
-    width = 54
-    for offset in range(-SIZE, SIZE * 2, step):
-        slats.line([(offset, 0), (offset + SIZE, SIZE)], fill=LATTICE, width=width)
-        slats.line([(offset, 0), (offset - SIZE, SIZE)], fill=LATTICE, width=width)
+    for offset in range(-SIZE + PHASE, SIZE * 2, STEP):
+        slats.line([(offset, 0), (offset + SIZE, SIZE)], fill=LATTICE, width=WIDTH)
+        slats.line([(offset, 0), (offset - SIZE, SIZE)], fill=LATTICE, width=WIDTH)
 
     mask = Image.new("L", (SIZE, SIZE), 0)
     ImageDraw.Draw(mask).rounded_rectangle(box, radius=RADIUS, fill=255)
-    img.paste(lattice, (0, 0), mask)
+    clipped = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    clipped.paste(lattice, (0, 0), mask)
+    img.alpha_composite(clipped)
 
-    draw.rounded_rectangle(box, radius=RADIUS, outline=RIM, width=6)
+    ImageDraw.Draw(img).rounded_rectangle(box, radius=RADIUS, outline=RIM, width=6)
     return img
 
 
