@@ -588,18 +588,23 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     private func persistAssistantReply(chatId: String, content: String) {
-        let trimmed = content
-        guard !trimmed.isEmpty, var thread = readChatThread(chatId: chatId) else { return }
-        let nowISO = Self.isoTimestamp()
-        let assistantMsg = ChatMessageRecord(
-            id: "msg-\(UUID().uuidString.lowercased().prefix(8))",
-            role: "assistant",
-            content: trimmed,
-            timestamp: nowISO
-        )
-        thread.messages.append(assistantMsg)
-        thread.updatedAt = nowISO
-        saveChatThread(thread)
+        // Callers run on URLSession delegate threads, while every other chat
+        // file read/write (send, list, load, delete) runs on ioQueue. Saving
+        // here too keeps read-modify-write cycles from clobbering each other.
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            guard !content.isEmpty, var thread = readChatThread(chatId: chatId) else { return }
+            let nowISO = Self.isoTimestamp()
+            let assistantMsg = ChatMessageRecord(
+                id: "msg-\(UUID().uuidString.lowercased().prefix(8))",
+                role: "assistant",
+                content: content,
+                timestamp: nowISO
+            )
+            thread.messages.append(assistantMsg)
+            thread.updatedAt = nowISO
+            saveChatThread(thread)
+        }
     }
 
     // MARK: - URLSessionDataDelegate
