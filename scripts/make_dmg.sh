@@ -7,6 +7,10 @@ APP_DIR="$ROOT_DIR/Lattice.app"
 DMG_PATH="$ROOT_DIR/Lattice.dmg"
 STAGE_DIR="$ROOT_DIR/.dmg-stage"
 
+# Always clean the staging folder, even when hdiutil fails or the script is
+# interrupted part-way through.
+trap 'rm -rf "$STAGE_DIR"' EXIT
+
 "$ROOT_DIR/build.sh"
 
 if [ ! -d "$APP_DIR" ]; then
