@@ -21,14 +21,24 @@ echo "==> Preparing bundle structure at $APP_DIR"
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$UI_DEST_DIR"
 
-echo "==> Compiling Swift sources (${#SWIFT_FILES[@]} files)..."
+echo "==> Compiling Swift sources (${#SWIFT_FILES[@]} files) for arm64 + x86_64, macOS 13.0+..."
 # -Osize + strip: smallest binary for a UI-bound editor (no CPU-bound loops
 # where -O would win). Strip runs before codesigning below.
-swiftc -Osize \
-    -framework Cocoa \
-    -framework WebKit \
-    -o "$MACOS_DIR/Lattice" \
-    "${SWIFT_FILES[@]}"
+# Explicit -target per arch: without it swiftc stamps the binary with the
+# build machine's macOS version (e.g. 27.2) and host arch only, so the app
+# would refuse to open on anything older or on Intel Macs despite
+# LSMinimumSystemVersion claiming 13.0. lipo merges the two slices.
+SLICE_DIR="$(mktemp -d)"
+trap 'rm -rf "$SLICE_DIR"' EXIT
+for ARCH in arm64 x86_64; do
+    swiftc -Osize \
+        -target "$ARCH-apple-macos13.0" \
+        -framework Cocoa \
+        -framework WebKit \
+        -o "$SLICE_DIR/Lattice-$ARCH" \
+        "${SWIFT_FILES[@]}"
+done
+lipo -create "$SLICE_DIR/Lattice-arm64" "$SLICE_DIR/Lattice-x86_64" -output "$MACOS_DIR/Lattice"
 
 if command -v strip >/dev/null 2>&1; then
     strip "$MACOS_DIR/Lattice" 2>/dev/null || true
