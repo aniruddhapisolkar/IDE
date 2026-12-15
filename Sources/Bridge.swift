@@ -360,6 +360,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
 
         case "listModels":
+            guard aiClient.loadSettings().aiEnabled else {
+                replyAIDisabled(id: id, type: "models")
+                return
+            }
             aiClient.listModels { [weak self] result in
                 switch result {
                 case .success(let models):
