@@ -218,7 +218,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 },
                 onError: { [weak self] error in
                     DispatchQueue.main.async {
-                        self?.sendToJS(id: id, type: "commandExit", ok: false, payload: [:], error: error.localizedDescription)
+                        // Same fields as a normal exit, so the UI never renders
+                        // "exit undefined" for a command that never started.
+                        self?.sendToJS(id: id, type: "commandExit", ok: false, payload: [
+                            "exitCode": -1,
+                            "durationMs": 0,
+                            "stopped": false
+                        ], error: error.localizedDescription)
                     }
                 }
             )
