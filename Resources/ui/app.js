@@ -67,7 +67,8 @@
       messages: [],
       streaming: false,
       attach: false,
-      lastPrompt: ''
+      lastPrompt: '',
+      activeRequestId: null
     },
     chats: [],
     historyOpen: false,
@@ -313,16 +314,16 @@
         if (ok) handleCommandStopped();
         break;
       case 'chatStarted':
-        handleChatStarted(data);
+        handleChatStarted(data, id);
         break;
       case 'chatDelta':
-        handleChatDelta(data);
+        handleChatDelta(data, id);
         break;
       case 'chatDone':
-        handleChatDone(data);
+        handleChatDone(data, id);
         break;
       case 'chatError':
-        handleChatError(data, error);
+        handleChatError(data, error, id);
         break;
       case 'chatStopped':
         handleChatStopped();
@@ -1571,6 +1572,7 @@
     }
     state.ai.chatId = null;
     state.ai.title = '';
+    state.ai.activeRequestId = null;
     state.ai.messages = [];
     state.ai.streaming = false;
     dom.aiInput.value = '';
@@ -1624,16 +1626,25 @@
         content: state.openFile.content
       }];
     }
-    sendToSwift('sendChat', payload);
+    state.ai.activeRequestId = sendToSwift('sendChat', payload);
   }
 
-  function handleChatStarted(data) {
+  // Stream events echo the originating request id. Once a chat is left
+  // (new chat / loaded chat) late events from its stream must not overwrite
+  // the messages, chatId or streaming state of whatever replaced it.
+  function isStaleChatEvent(eventId) {
+    return Boolean(eventId && eventId !== state.ai.activeRequestId);
+  }
+
+  function handleChatStarted(data, eventId) {
+    if (isStaleChatEvent(eventId)) return;
     if (data.chatId) state.ai.chatId = data.chatId;
     if (data.title) state.ai.title = data.title;
     renderAI();
   }
 
-  function handleChatDelta(data) {
+  function handleChatDelta(data, eventId) {
+    if (isStaleChatEvent(eventId)) return;
     const messages = state.ai.messages;
     const last = messages[messages.length - 1];
     if (!last || last.role !== 'assistant') return;
@@ -1653,7 +1664,8 @@
     });
   }
 
-  function handleChatDone(data) {
+  function handleChatDone(data, eventId) {
+    if (isStaleChatEvent(eventId)) return;
     state.ai.streaming = false;
     if (data.chatId) state.ai.chatId = data.chatId;
     if (data.title) state.ai.title = data.title;
@@ -1668,7 +1680,8 @@
     sendToSwift('listChats', {});
   }
 
-  function handleChatError(data, envelopeError) {
+  function handleChatError(data, envelopeError, eventId) {
+    if (isStaleChatEvent(eventId)) return;
     state.ai.streaming = false;
     const text = (data && data.error) || envelopeError || 'Request failed';
     if (data && data.chatId) state.ai.chatId = data.chatId;
@@ -1700,6 +1713,7 @@
     state.ai.chatId = data.id;
     state.ai.title = data.title || 'Conversation';
     state.ai.streaming = false;
+    state.ai.activeRequestId = null;
     state.ai.messages = Array.isArray(data.messages)
       ? data.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, timestamp: m.timestamp }))
       : [];
