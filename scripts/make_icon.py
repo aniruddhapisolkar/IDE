@@ -5,6 +5,7 @@ import io
 import shutil
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -102,14 +103,17 @@ def main() -> None:
     print(f"Generated {ICNS_PATH} ({ICNS_PATH.stat().st_size} bytes)")
     print(f"Generated preview {PREVIEW_PNG}")
 
-    # Sanity check: macOS should be able to read the container back.
-    check = subprocess.run(
-        ["iconutil", "-c", "iconset", str(ICNS_PATH), "-o", "/tmp/lattice-check.iconset"],
-        capture_output=True,
-    )
-    if check.returncode != 0:
-        raise SystemExit("iconutil could not read the generated .icns")
-    shutil.rmtree("/tmp/lattice-check.iconset", ignore_errors=True)
+    # Sanity check: macOS should be able to read the container back. Use a
+    # private temp dir instead of a fixed /tmp path that concurrent or
+    # failed runs could collide with or leave behind.
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        check_out = str(Path(tmp_dir) / "check.iconset")
+        check = subprocess.run(
+            ["iconutil", "-c", "iconset", str(ICNS_PATH), "-o", check_out],
+            capture_output=True,
+        )
+        if check.returncode != 0:
+            raise SystemExit("iconutil could not read the generated .icns")
 
 
 if __name__ == "__main__":
