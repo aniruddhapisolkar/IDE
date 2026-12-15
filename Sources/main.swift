@@ -145,19 +145,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-        if let url = navigationAction.request.url {
-            if url.isFileURL || url.scheme == "about" {
-                decisionHandler(.allow)
-                return
-            }
-            if navigationAction.navigationType == .linkActivated,
-               url.scheme == "http" || url.scheme == "https" {
-                NSWorkspace.shared.open(url)
-                decisionHandler(.cancel)
-                return
-            }
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
         }
-        decisionHandler(.allow)
+        if url.isFileURL || url.scheme == "about" {
+            decisionHandler(.allow)
+            return
+        }
+        if url.scheme == "http" || url.scheme == "https" {
+            // Remote pages belong in the user's browser, never inside this
+            // web view next to the native bridge. Previously anything that
+            // was not a clicked link fell through to .allow.
+            if navigationAction.navigationType == .linkActivated {
+                NSWorkspace.shared.open(url)
+            }
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.cancel)
     }
 
     func webView(
