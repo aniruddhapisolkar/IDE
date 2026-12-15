@@ -2140,6 +2140,14 @@
       toggleOutput();
       return;
     }
+    if (meta && shift && key === 'n') {
+      e.preventDefault();
+      if (state.settings.aiEnabled) {
+        state.ai.open = true;
+        newChat();
+      }
+      return;
+    }
     if (meta && !shift && key === 'n') {
       e.preventDefault();
       promptNewFile(state.folderPath);
