@@ -30,7 +30,10 @@
     <string>NSApplication</string>
     <key>NSAppTransportSecurity</key>
     <dict>
-        <key>NSAllowsArbitraryLoads</key>
+        <!-- Plain HTTP stays available to local AI servers (Ollama & friends
+             on this Mac or the LAN) without opening it to the whole internet,
+             where an API key must never travel unencrypted. -->
+        <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
 </dict>
