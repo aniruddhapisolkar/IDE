@@ -148,6 +148,11 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private func ensureDirectories() {
         try? FileManager.default.createDirectory(at: baseDirURL, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: chatsDirURL, withIntermediateDirectories: true)
+        // settings.json holds the API key: keep it owner-only even for files
+        // written before this restriction existed.
+        if FileManager.default.fileExists(atPath: settingsURL.path) {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settingsURL.path)
+        }
     }
 
     /// Carries settings and chats over from the app's previous name, once.
@@ -201,6 +206,8 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(settings) {
             try? data.write(to: settingsURL, options: .atomic)
+            // The atomic write replaces the file, resetting permissions.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settingsURL.path)
         }
     }
 
