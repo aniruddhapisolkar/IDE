@@ -1448,6 +1448,9 @@
   }
 
   function handleCommandOutput(data) {
+    // Drop late output from a superseded run instead of mixing it into the
+    // current command's log.
+    if (data.runId && state.output.runId && data.runId !== state.output.runId) return;
     if (!data.chunk) return;
     state.output.lines.push({
       stream: data.stream === 'stderr' ? 'stderr' : 'stdout',
@@ -1460,6 +1463,8 @@
   }
 
   function handleCommandExit(data) {
+    // A superseded run's exit must not clear the new run's running state.
+    if (data.runId && state.output.runId && data.runId !== state.output.runId) return;
     state.output.running = false;
     state.output.runId = null;
     state.output.exitCode = data.exitCode;
