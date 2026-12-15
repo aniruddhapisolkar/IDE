@@ -813,6 +813,15 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             return URL(string: base)
         }
 
+        // Perplexity serves completions straight off its bare host
+        // (https://api.perplexity.ai/chat/completions) with no /v1 prefix;
+        // the generic bare-host rule below would 404 there.
+        if let url = URL(string: base),
+           url.host()?.lowercased() == "api.perplexity.ai",
+           url.path.isEmpty || url.path == "/" {
+            return URL(string: base + "/chat/completions")
+        }
+
         // An API root already ends in a version segment (/v1, /v1beta) or in
         // "openai" (Gemini's compatibility path); a bare host does not.
         let lastSegment = base.split(separator: "/").last.map(String.init) ?? ""
