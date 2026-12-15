@@ -1363,6 +1363,17 @@
   // ---------------------------------------------------------------------------
   function toggleOutput(force) {
     state.output.open = typeof force === 'boolean' ? force : !state.output.open;
+    // The resizer stores height inline, which would override the closed
+    // drawer's height:0 and leave it visible. Stash it aside while closed
+    // and restore the custom height on reopen.
+    if (!state.output.open) {
+      if (dom.outputDrawer.style.height) {
+        dom.outputDrawer.dataset.savedHeight = dom.outputDrawer.style.height;
+        dom.outputDrawer.style.height = '';
+      }
+    } else if (dom.outputDrawer.dataset.savedHeight) {
+      dom.outputDrawer.style.height = dom.outputDrawer.dataset.savedHeight;
+    }
     dom.outputDrawer.classList.toggle('open', state.output.open);
     dom.btnOutput.classList.toggle('active', state.output.open);
     if (state.output.open && !dom.outputCmd.value && state.settings.runCommand) {
