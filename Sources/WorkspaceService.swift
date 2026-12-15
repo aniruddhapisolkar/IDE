@@ -690,25 +690,34 @@ final class WorkspaceService: @unchecked Sendable {
             pipeGroup.enter()
             pipeGroup.enter()
 
+            // Pipe reads can split a multi-byte UTF-8 character across chunks;
+            // decode through a per-stream buffer that holds back a partial
+            // trailing character for the next chunk instead of mangling it.
+            let stdoutDecoder = UTF8StreamDecoder()
             stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
                 let data = handle.availableData
                 if data.isEmpty {
                     handle.readabilityHandler = nil
+                    let tail = stdoutDecoder.finish()
+                    if !tail.isEmpty { onOutput(runId, "stdout", tail) }
                     pipeGroup.leave()
                 } else {
-                    let chunk = String(decoding: data, as: UTF8.self)
-                    onOutput(runId, "stdout", chunk)
+                    let chunk = stdoutDecoder.append(data)
+                    if !chunk.isEmpty { onOutput(runId, "stdout", chunk) }
                 }
             }
 
+            let stderrDecoder = UTF8StreamDecoder()
             stderrPipe.fileHandleForReading.readabilityHandler = { handle in
                 let data = handle.availableData
                 if data.isEmpty {
                     handle.readabilityHandler = nil
+                    let tail = stderrDecoder.finish()
+                    if !tail.isEmpty { onOutput(runId, "stderr", tail) }
                     pipeGroup.leave()
                 } else {
-                    let chunk = String(decoding: data, as: UTF8.self)
-                    onOutput(runId, "stderr", chunk)
+                    let chunk = stderrDecoder.append(data)
+                    if !chunk.isEmpty { onOutput(runId, "stderr", chunk) }
                 }
             }
 
@@ -768,6 +777,42 @@ final class WorkspaceService: @unchecked Sendable {
     }
 
     // MARK: - Helpers
+
+    /// Incremental UTF-8 decoder for pipe output: holds back up to 3 trailing
+    /// bytes when they could be the start of a character split across chunks.
+    private final class UTF8StreamDecoder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pending = Data()
+
+        func append(_ data: Data) -> String {
+            lock.lock()
+            defer { lock.unlock() }
+            pending.append(data)
+            if let text = String(data: pending, encoding: .utf8) {
+                pending.removeAll()
+                return text
+            }
+            for holdback in 1...3 where holdback < pending.count {
+                let end = pending.count - holdback
+                if let text = String(data: Data(pending.prefix(end)), encoding: .utf8) {
+                    pending = Data(pending.suffix(holdback))
+                    return text
+                }
+            }
+            // Genuinely invalid UTF-8: fall back to lossy decoding as before.
+            let text = String(decoding: pending, as: UTF8.self)
+            pending.removeAll()
+            return text
+        }
+
+        func finish() -> String {
+            lock.lock()
+            defer { lock.unlock() }
+            let text = String(decoding: pending, as: UTF8.self)
+            pending.removeAll()
+            return text
+        }
+    }
 
     private static func looksBinary(_ data: Data) -> Bool {
         let sampleCount = min(data.count, 8192)
