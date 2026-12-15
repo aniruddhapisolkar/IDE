@@ -1122,10 +1122,6 @@
     return re;
   }
 
-  function escapeHtml(s) {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  }
-
   function classifyWord(word, family, code, end) {
     const kw = family === 'sql' ? SQL_KEYWORDS : KEYWORDS;
     if (kw.has(word)) return 'tok-kw';
