@@ -13,7 +13,7 @@ A minimal, zero-dependency native macOS code editor built with pure **Swift + Ap
 ## Install
 
 ### Option 1: Disk Image (`Lattice.dmg`)
-1. Download or open **`Lattice.dmg`** from this repository.
+1. Download or open [Lattice.dmg](Lattice.dmg) from this repository.
 2. Drag **`Lattice.app`** into **`Applications`**.
 3. Launch **Lattice** (macOS 13.0+).
 
