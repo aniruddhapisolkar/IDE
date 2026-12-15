@@ -809,6 +809,10 @@
       path: state.folderPath,
       mode: 'filename',
       maxResults: 400
+    }, (msg) => {
+      // A failed index load must not wedge Quick Open empty forever: the
+      // loaded flag above is optimistic, so roll it back for a retry.
+      if (!msg.ok) state.indexLoaded = false;
     });
   }
 
