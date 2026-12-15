@@ -641,7 +641,7 @@ final class WorkspaceService: @unchecked Sendable {
             // Stop existing running process if any
             if let existing = self.activeProcess, existing.isRunning {
                 self.activeRunStopped = true
-                existing.terminate()
+                self.terminateProcessTree(existing)
             }
 
             let workingDir: String
@@ -748,6 +748,57 @@ final class WorkspaceService: @unchecked Sendable {
         }
     }
 
+    /// All descendant PIDs of `pid` (breadth-first), via the system pgrep.
+    /// Must be called on runnerQueue: it briefly waits for pgrep to finish.
+    private func descendantPIDs(of pid: Int32) -> [Int32] {
+        var result: [Int32] = []
+        var seen: Set<Int32> = [pid]
+        var queue: [Int32] = [pid]
+        while !queue.isEmpty {
+            let parent = queue.removeFirst()
+            let probe = Process()
+            probe.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+            probe.arguments = ["-P", String(parent)]
+            let outPipe = Pipe()
+            probe.standardOutput = outPipe
+            probe.standardError = Pipe()
+            guard (try? probe.run()) != nil else { return result }
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            probe.waitUntilExit()
+            guard let text = String(data: data, encoding: .utf8) else { continue }
+            for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if let child = Int32(trimmed), !seen.contains(child) {
+                    seen.insert(child)
+                    result.append(child)
+                    queue.append(child)
+                }
+            }
+        }
+        return result
+    }
+
+    /// SIGTERM the whole process tree (shell + children such as dev servers,
+    /// which would otherwise survive as orphans holding their port), then
+    /// SIGKILL after a grace period. Must be called on runnerQueue.
+    private func terminateProcessTree(_ process: Process) {
+        let pid = process.processIdentifier
+        let descendants = descendantPIDs(of: pid)
+        for child in descendants.reversed() {
+            kill(child, SIGTERM)
+        }
+        process.terminate()
+
+        runnerQueue.asyncAfter(deadline: .now() + 1.5) {
+            for child in descendants where kill(child, 0) == 0 {
+                kill(child, SIGKILL)
+            }
+            if process.isRunning {
+                kill(pid, SIGKILL)
+            }
+        }
+    }
+
     func stopCommand(runId: String?, completion: @escaping @Sendable (_ stoppedRunId: String) -> Void) {
         runnerQueue.async { [weak self] in
             guard let self else { return }
@@ -762,15 +813,7 @@ final class WorkspaceService: @unchecked Sendable {
             }
 
             self.activeRunStopped = true
-            let pid = proc.processIdentifier
-            proc.terminate()
-
-            self.runnerQueue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                guard let self else { return }
-                if let active = self.activeProcess, active.processIdentifier == pid, active.isRunning {
-                    kill(pid, SIGKILL)
-                }
-            }
+            self.terminateProcessTree(proc)
 
             completion(self.activeRunId ?? targetId)
         }
