@@ -224,10 +224,9 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             settings.apiKey = v
         }
         if let v = payload["model"] as? String {
-            let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                settings.model = trimmed
-            }
+            // An explicit empty string clears the model; partial saves that
+            // omit the key entirely leave it untouched.
+            settings.model = v.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if let v = payload["theme"] as? String, v == "dark" || v == "light" {
             settings.theme = v
