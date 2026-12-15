@@ -55,12 +55,17 @@ else
 fi
 
 if [ -d "$ROOT_DIR/Resources/ui" ]; then
-    cp -R "$ROOT_DIR/Resources/ui/"* "$UI_DEST_DIR/" 2>/dev/null || true
+    # No silent swallow: a failed copy here ships an app with no UI.
+    cp -R "$ROOT_DIR/Resources/ui/"* "$UI_DEST_DIR/"
+else
+    echo "Error: $ROOT_DIR/Resources/ui not found" >&2
+    exit 1
 fi
 
-# Ad-hoc sign bundle when codesign is available
+# Ad-hoc sign bundle when codesign is available. A signing failure must
+# fail the build rather than ship an unsigned, Gatekeeper-blocked app.
 if command -v codesign >/dev/null 2>&1; then
-    codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
+    codesign --force --deep --sign - "$APP_DIR"
 fi
 
 touch "$APP_DIR"
