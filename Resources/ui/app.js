@@ -1673,8 +1673,11 @@
     const text = (data && data.error) || envelopeError || 'Request failed';
     if (data && data.chatId) state.ai.chatId = data.chatId;
     const last = state.ai.messages[state.ai.messages.length - 1];
-    if (last && last.role === 'assistant' && !last.content) {
-      state.ai.messages.pop();
+    if (last && last.role === 'assistant') {
+      // Stop the "Generating…" indicator on a partial reply too, not only
+      // when the empty placeholder is dropped below.
+      last.streaming = false;
+      if (!last.content) state.ai.messages.pop();
     }
     state.ai.messages.push({ id: 'err-' + Date.now(), role: 'error', content: text });
     renderAI();
