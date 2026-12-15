@@ -305,6 +305,15 @@ final class WorkspaceService: @unchecked Sendable {
                     ])
                 }
 
+                // Opening a FIFO/device would block the serial fsQueue forever;
+                // only regular files can be read as text.
+                let fileValues = try? resolved.url.resourceValues(forKeys: [.isRegularFileKey])
+                guard fileValues?.isRegularFile == true else {
+                    throw NSError(domain: "LatticeWorkspace", code: 400, userInfo: [
+                        NSLocalizedDescriptionKey: "Not a regular file: \(path)"
+                    ])
+                }
+
                 let attrs = try FileManager.default.attributesOfItem(atPath: resolved.url.path)
                 let fileSize = (attrs[.size] as? NSNumber)?.intValue ?? 0
                 let handle = try FileHandle(forReadingFrom: resolved.url)
