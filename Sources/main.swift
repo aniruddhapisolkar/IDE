@@ -35,8 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        bridge.workspace.stopCommand(runId: nil) { _ in }
-        bridge.aiClient.stopChat(chatId: nil) { _ in }
+        // Synchronous: async stops queued here may never run before exit.
+        bridge.workspace.shutdown()
+        bridge.aiClient.shutdown()
     }
 
     // MARK: - Window & WebView Setup

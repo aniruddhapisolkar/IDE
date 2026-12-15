@@ -819,6 +819,19 @@ final class WorkspaceService: @unchecked Sendable {
         }
     }
 
+    /// Synchronous shutdown for app termination: the async stopCommand above
+    /// may never run once the app starts exiting, stranding the command.
+    /// Call from the main thread only (blocks briefly on runnerQueue).
+    func shutdown() {
+        runnerQueue.sync { [weak self] in
+            guard let self else { return }
+            if let proc = activeProcess, proc.isRunning {
+                activeRunStopped = true
+                terminateProcessTree(proc)
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     /// Incremental UTF-8 decoder for pipe output: holds back up to 3 trailing

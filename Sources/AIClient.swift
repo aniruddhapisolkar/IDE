@@ -567,6 +567,12 @@ final class AIClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         }
     }
 
+    /// Synchronous cancel for app termination (the async stopChat may never
+    /// run once the app starts exiting).
+    func shutdown() {
+        cancelActiveStreamIfNeeded()
+    }
+
     private func cancelActiveStreamIfNeeded() {
         stateLock.lock()
         let task = activeStream?.task
