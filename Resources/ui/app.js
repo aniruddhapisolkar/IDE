@@ -1328,12 +1328,21 @@
       showToast('No changes to save');
       return;
     }
-    sendToSwift('writeFile', { path: state.openFile.path, content: state.openFile.content });
+    const sentPath = state.openFile.path;
+    const sentContent = state.openFile.content;
+    sendToSwift('writeFile', { path: sentPath, content: sentContent }, (msg) => {
+      // Mark only the snapshot actually written as saved. Anything typed
+      // while the save was in flight stays dirty instead of being silently
+      // treated as saved even though it never reached disk.
+      if (msg.ok && state.openFile && state.openFile.path === sentPath) {
+        state.openFile.savedContent = sentContent;
+        dom.editorDirty.classList.toggle('hidden', state.openFile.content === state.openFile.savedContent);
+      }
+    });
   }
 
   function handleFileSaved(data) {
     if (state.openFile && state.openFile.path === data.path) {
-      state.openFile.savedContent = state.openFile.content;
       renderEditor();
     }
     showToast('Saved ' + (data.relativePath || basename(data.path)));
