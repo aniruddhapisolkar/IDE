@@ -74,6 +74,26 @@ def render_master() -> Image.Image:
     return img
 
 
+def encode_png(img: Image.Image) -> bytes:
+    """Losslessly encode img as the smallest PNG we can.
+
+    Zopfli (optional, `pip install zopfli`) squeezes PNG chunks hardest;
+    without it Pillow's own optimizer is tried. The smaller of that and the
+    plain encoding wins, and the pixels are identical either way.
+    """
+    buffer = io.BytesIO()
+    img.save(buffer, format="PNG")
+    best = buffer.getvalue()
+    try:
+        import zopfli.png as zopfli_png
+        candidate = zopfli_png.optimize(best)
+    except ImportError:
+        buffer = io.BytesIO()
+        img.save(buffer, format="PNG", optimize=True)
+        candidate = buffer.getvalue()
+    return candidate if len(candidate) < len(best) else best
+
+
 def pack_icns(chunks: list[tuple[str, bytes]]) -> bytes:
     """Build an ICNS container from PNG chunks (no iconutil needed)."""
     body = b""
@@ -89,15 +109,15 @@ def main() -> None:
     ICONSET_DIR.mkdir(parents=True, exist_ok=True)
 
     master = render_master()
-    master.resize((1024, 1024), Image.Resampling.LANCZOS).save(PREVIEW_PNG, format="PNG")
+    preview = master.resize((1024, 1024), Image.Resampling.LANCZOS)
+    PREVIEW_PNG.write_bytes(encode_png(preview))
 
     chunks: list[tuple[str, bytes]] = []
     for filename, px, chunk_type in ICON_SPECS:
         img = master.resize((px, px), Image.Resampling.LANCZOS)
-        img.save(ICONSET_DIR / filename, format="PNG")
-        buffer = io.BytesIO()
-        img.save(buffer, format="PNG")
-        chunks.append((chunk_type, buffer.getvalue()))
+        png = encode_png(img)
+        (ICONSET_DIR / filename).write_bytes(png)
+        chunks.append((chunk_type, png))
 
     ICNS_PATH.write_bytes(pack_icns(chunks))
     print(f"Generated {ICNS_PATH} ({ICNS_PATH.stat().st_size} bytes)")

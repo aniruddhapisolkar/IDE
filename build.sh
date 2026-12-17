@@ -21,24 +21,26 @@ echo "==> Preparing bundle structure at $APP_DIR"
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$UI_DEST_DIR"
 
-echo "==> Compiling Swift sources (${#SWIFT_FILES[@]} files) for arm64 + x86_64, macOS 13.0+..."
-# -Osize + strip: smallest binary for a UI-bound editor (no CPU-bound loops
-# where -O would win). Strip runs before codesigning below.
-# Explicit -target per arch: without it swiftc stamps the binary with the
-# build machine's macOS version (e.g. 27.2) and host arch only, so the app
-# would refuse to open on anything older or on Intel Macs despite
-# LSMinimumSystemVersion claiming 13.0. lipo merges the two slices.
-SLICE_DIR="$(mktemp -d)"
-trap 'rm -rf "$SLICE_DIR"' EXIT
-for ARCH in arm64 x86_64; do
-    swiftc -Osize \
-        -target "$ARCH-apple-macos13.0" \
-        -framework Cocoa \
-        -framework WebKit \
-        -o "$SLICE_DIR/Lattice-$ARCH" \
-        "${SWIFT_FILES[@]}"
-done
-lipo -create "$SLICE_DIR/Lattice-arm64" "$SLICE_DIR/Lattice-x86_64" -output "$MACOS_DIR/Lattice"
+echo "==> Compiling Swift sources (${#SWIFT_FILES[@]} files) for arm64 (Apple silicon), macOS 13.0+..."
+# Apple silicon only: a single arm64 slice, so there is no x86_64 code or
+# universal-binary lipo step to pay for.
+# -Osize: smallest code for a UI-bound editor (no CPU-bound loops where -O
+# would win). Whole-module optimization + LTO lets the linker see all Swift
+# files at once, -dead_strip drops unreachable code, and no_exported_symbols
+# tells the linker an app executable needs no exported symbols, so more dead
+# code can go. Explicit -target stamps the deployment version as macOS 13.0
+# instead of the build machine's macOS version. strip removes symbol and debug
+# tables before codesigning below.
+swiftc -Osize \
+    -whole-module-optimization \
+    -lto=llvm-full \
+    -target "arm64-apple-macos13.0" \
+    -framework Cocoa \
+    -framework WebKit \
+    -Xlinker -dead_strip \
+    -Xlinker -no_exported_symbols \
+    -o "$MACOS_DIR/Lattice" \
+    "${SWIFT_FILES[@]}"
 
 if command -v strip >/dev/null 2>&1; then
     strip "$MACOS_DIR/Lattice" 2>/dev/null || true

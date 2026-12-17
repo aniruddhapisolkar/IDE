@@ -25,11 +25,13 @@ cp -R "$APP_DIR" "$STAGE_DIR/Lattice.app"
 ln -s /Applications "$STAGE_DIR/Applications"
 
 rm -f "$DMG_PATH"
+# ULMO (LZMA) gives the smallest disk image; it reads on macOS 10.15+, well
+# below Lattice's macOS 13 minimum. HFS+ beats APFS on image overhead here.
 hdiutil create \
     -volname "Lattice" \
     -srcfolder "$STAGE_DIR" \
     -fs HFS+ \
-    -format UDZO \
+    -format ULMO \
     -ov \
     "$DMG_PATH" >/dev/null
 

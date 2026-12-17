@@ -15,7 +15,7 @@ A minimal, zero-dependency native macOS code editor built with pure **Swift + Ap
 ### Option 1: Disk Image (`Lattice.dmg`)
 1. Download or open [Lattice.dmg](Lattice.dmg) from this repository.
 2. Drag **`Lattice.app`** into **`Applications`**.
-3. Launch **Lattice** (macOS 13.0+).
+3. Launch **Lattice** (macOS 13.0+ on Apple silicon: M1 or newer).
 
 > Note: The app bundle is ad-hoc signed. If macOS Gatekeeper warns on first launch, right-click `Lattice.app` → **Open**, or run:
 > ```sh
@@ -23,7 +23,7 @@ A minimal, zero-dependency native macOS code editor built with pure **Swift + Ap
 > ```
 
 ### Option 2: Build from Source
-Requires macOS 13.0+ and Xcode Command Line Tools (`swiftc`).
+Requires an Apple silicon Mac (M1 or newer), macOS 13.0+, and Xcode Command Line Tools (`swiftc`). Intel Macs are not supported.
 
 ```sh
 git clone https://github.com/aniruddhapisolkar/IDE.git
@@ -77,7 +77,7 @@ Lattice/
 │   ├── Lattice.icns      # Black tile, white lattice app icon
 │   └── ui/               # Vanilla HTML/CSS/JS frontend (index.html, styles.css, icons.js, app.js)
 ├── scripts/
-│   ├── make_icon.py      # Icon generator (writes Lattice.icns; dev-only, needs Pillow)
+│   ├── make_icon.py      # Icon generator (writes Lattice.icns; dev-only, needs Pillow; optional zopfli shrinks PNGs more)
 │   └── make_dmg.sh       # Build + package Lattice.dmg
 ├── Info.plist            # Bundle metadata (dev.lattice.app, macOS 13.0+)
 ├── CONTRACT.md           # Swift <-> JS WKScriptMessageHandler protocol
